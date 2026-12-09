@@ -417,28 +417,17 @@ body[data-view=home] h1 { font-size: 30px; font-weight: 760; color: var(--lane-i
 .home-symbol svg, .lane-utilities svg {
   fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round;
 }
-.home-watch, .home-link { display: inline-flex; align-items: center; justify-content: center; gap: 7px }
-.home-watch {
-  background: var(--lane-panel); border: 1px solid #bfb0df; border-radius: 10px;
-  box-shadow: var(--lane-shadow); min-height: 39px; padding: 5px 13px;
-  color: var(--lane-ink); font-size: 15px;
-}
-.home-watch .home-symbol { color: var(--lane-link) }
-.home-watch:disabled { opacity: .65 }
-#homeWatchStatus { margin: -8px 7px 10px; color: var(--lane-muted) }
-.home-grid { display: grid; gap: 14px; font-variant-numeric: tabular-nums }
-.home-pair { display: grid; gap: 14px; grid-template-columns: minmax(0, 49fr) minmax(0, 51fr) }
+.home-link { display: inline-flex; align-items: center; justify-content: center; gap: 7px }
+.home-grid { display: grid; gap: 15px; font-variant-numeric: tabular-nums }
+.home-pair { display: grid; gap: 15px; grid-template-columns: minmax(0, 49fr) minmax(0, 51fr) }
 .home-pair.details { grid-template-columns: minmax(0, 54fr) minmax(0, 46fr) }
 .home-panel {
-  display: flex; flex-direction: column; min-width: 0; padding: 16px;
-  background: var(--lane-panel); border: 1px solid var(--lane-panel); border-radius: 17px;
+  display: flex; flex-direction: column; min-width: 0; padding: 18px 18px 16px;
+  background: var(--lane-panel); border: 1px solid var(--lane-line); border-radius: 18px;
   box-shadow: var(--lane-shadow);
 }
-.home-panel h2 { display: flex; align-items: center; gap: 9px; font-size: 22px; font-weight: 740; line-height: 1.25; letter-spacing: -.02em }
-.home-panel .panel-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 7px; margin-bottom: 13px }
-.home-panel .heading-icon {
-  width: 34px; height: 34px; border-radius: 10px; background: var(--lane-inset); color: var(--lane-link);
-}
+.home-panel h2 { display: flex; align-items: center; gap: 9px; font-size: 19px; font-weight: 740; line-height: 1.25; letter-spacing: -.018em }
+.home-panel .panel-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 7px; margin-bottom: 14px }
 .home-badge {
   display: inline-flex; align-items: center; gap: 5px; flex: none; border-radius: 999px;
   color: var(--lane-muted); background: var(--lane-inset); padding: 3px 8px;
@@ -448,18 +437,16 @@ body[data-view=home] h1 { font-size: 30px; font-weight: 760; color: var(--lane-i
 .home-badge[data-tone=warning] { color: var(--lane-warn); background: var(--lane-warn-bg) }
 .home-badge[data-tone=bad] { color: var(--lane-bad); background: var(--lane-bad-bg) }
 .home-badge .home-symbol, .home-badge .home-symbol svg { width: 14px; height: 14px }
-#homeTunBadge::before { content: ""; flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--lane-muted) }
-#homeTunBadge[data-tone=good]::before { background: var(--lane-green) }
 .network-rows { display: grid; flex: 1; align-content: center; gap: 10px }
 .network-row {
   display: grid; grid-template-columns: auto minmax(0,1fr) auto; align-items: center;
-  min-height: 54px; gap: 12px; padding: 10px 14px; border-radius: 12px; background: var(--lane-inset);
+  min-height: 50px; gap: 12px; padding: 0 14px; border-radius: 12px; background: var(--lane-inset);
 }
-.network-row > .home-symbol, .network-row > .home-symbol svg { width: 24px; height: 24px; color: var(--lane-muted) }
+.network-row > .home-symbol, .network-row > .home-symbol svg { width: 21px; height: 21px; color: var(--lane-muted) }
 .network-label { display: flex; gap: 6px; align-items: center; flex-wrap: wrap }
-.network-label strong, .network-label label, .proxy-modes button { font-size: 16px; line-height: 1.25; font-weight: 700 }
+.network-label strong, .network-label label, .proxy-modes button { font-size: 15px; line-height: 1.25; font-weight: 680 }
 .network-label label { cursor: pointer }
-.network-description, .home-observed, .proxy-mode-note { color: var(--lane-muted); font-size: 13px }
+.network-description, .proxy-mode-note { color: var(--lane-muted); font-size: 13px }
 button.lane-switch {
   width: 42px; height: 25px; min-height: 25px; position: relative; display: block; flex: none;
   margin: 0; padding: 0; border: 0; border-radius: 999px; background: #bfbacd;
@@ -487,8 +474,16 @@ button.lane-switch[data-active=true]:hover:not(:disabled) { background: #6c4ce7 
 }
 .proxy-mode-note { display: grid; place-items: center; min-height: 48px; text-align: center; margin-top: auto; padding: 6px 8px; border-radius: 10px; background: var(--lane-inset) }
 .proxy-global-choice { grid-template-columns: auto minmax(0,1fr); gap: 8px; text-align: start }
-.proxy-global-choice select { width: 100%; min-width: 0 }
-.home-panel.apps-panel, .home-panel.traffic-panel { min-height: 0; padding-bottom: 14px }
+.proxy-mode-summary, .proxy-global-choice {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  min-height: 50px; margin-top: 10px; padding: 0 14px; border-radius: 12px;
+  background: var(--lane-tile); border: 1px solid var(--lane-line);
+  font-size: 13.5px; color: var(--lane-muted);
+}
+.proxy-mode-summary strong { color: var(--lane-ink); font-weight: 650; text-align: right; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.proxy-global-choice > span { flex: none }
+.proxy-global-choice select { width: min(210px, 64%); min-width: 0; min-height: 34px; border-radius: 9px }
+.home-panel.apps-panel, .home-panel.traffic-panel { min-height: 0; padding-bottom: 16px }
 .home-idle-banner {
   display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px 16px;
   padding: 14px 18px; border-radius: 16px; background: var(--lane-panel); border: 1px solid var(--lane-line);
@@ -498,96 +493,81 @@ button.lane-switch[data-active=true]:hover:not(:disabled) { background: #6c4ce7 
 .home-idle-copy h2 { font-size: 16px; line-height: 1.25; font-weight: 700 }
 .home-idle-copy p { margin-top: 2px; font-size: 13px; color: var(--lane-muted) }
 .home-idle-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-left: auto }
-.home-direct-ports { display: grid; gap: 8px; max-height: 156px; overflow: auto; margin-top: 4px }
-.home-direct-port-row {
-  display: flex; align-items: center; gap: 8px; padding: 7px 10px;
-  border-radius: 10px; border: 1px solid var(--lane-line); background: var(--lane-tile); font-size: 13px;
-}
-.home-direct-port-row strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-.home-direct-port-row code { color: var(--lane-muted); font-size: 12px; font-variant-numeric: tabular-nums }
-.home-direct-port-acts { display: flex; align-items: center; gap: 6px; margin-left: auto; flex: none }
-.home-direct-port-acts button { min-height: 26px; padding: 2px 8px; font-size: 12px; border-radius: 8px }
-.home-direct-summary { display: flex; flex-wrap: wrap; gap: 10px 18px; margin: 6px 0 12px; font-size: 13px; color: var(--lane-muted) }
-.home-direct-summary strong { color: var(--lane-ink); font-variant-numeric: tabular-nums }
-.home-direct-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: auto }
 .home-tile-add {
-  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
-  min-height: 146px; padding: 14px; border-radius: 13px; border: 1.5px dashed var(--lane-line);
-  background: transparent; color: var(--lane-muted); font-size: 14px; font-weight: 600; text-align: center;
+  display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%;
+  min-height: 46px; margin-top: auto; padding: 10px 14px; border-radius: 13px;
+  border: 1.5px dashed var(--lane-line); background: transparent; color: var(--lane-muted);
+  font-size: 14px; font-weight: 620; text-align: center;
 }
-.home-tile-add.is-wide { grid-column: 1 / -1; flex-direction: row; min-height: 54px; padding: 10px 14px }
 .home-tile-add:hover:not(:disabled) { border-color: var(--lane-link); color: var(--lane-link); background: var(--lane-inset) }
-.home-tile-add svg { width: 20px; height: 20px }
-.apps-panel .panel-heading, .traffic-panel .panel-heading { margin-bottom: 16px }
+.home-tile-add svg { width: 17px; height: 17px }
+.apps-panel .panel-heading, .traffic-panel .panel-heading { margin-bottom: 14px }
 .home-link {
   min-height: 28px; border: 0; background: transparent; color: var(--lane-link);
-  padding: 2px 0; font-size: 15px; font-weight: 690; text-align: start;
+  padding: 2px 0; font-size: 14px; font-weight: 650; text-align: start;
 }
 .home-link:hover:not(:disabled) { background: transparent; border-color: transparent; text-decoration: underline; text-underline-offset: 3px }
-.home-link::after, .home-tile .has-chevron::after {
+.home-link::after {
   content: ""; width: 6px; height: 6px; display: inline-block; flex: none;
   transform: rotate(-45deg); border: solid currentColor; border-width: 0 1.6px 1.6px 0; margin-right: 2px;
 }
-.home-apps { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px 9px; margin-inline: -6px; align-content: start }
+.home-apps { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; align-content: start; flex: 1; margin-bottom: 12px }
 .home-tile {
-  display: grid; align-content: start; justify-items: stretch; gap: 0; padding: 12px 8px 12px 12px;
-  min-height: 146px; min-width: 0; text-align: left; font-weight: 400;
-  color: var(--lane-ink); border: 1px solid var(--lane-line); background: var(--lane-tile); border-radius: 13px;
+  display: flex; flex-direction: column; justify-content: space-between; gap: 12px; padding: 14px;
+  min-height: 98px; min-width: 0; text-align: left; font-weight: 400;
+  color: var(--lane-ink); border: 1px solid var(--lane-line); background: var(--lane-tile); border-radius: 14px;
 }
 .home-tile[data-tone=bad] { background: var(--lane-bad-tile); border-color: var(--lane-bad-line) }
 .home-tile:hover:not(:disabled) { background: var(--lane-panel); border-color: var(--lane-link) }
-.tile-heading { display: flex; align-items: flex-start; gap: 7px; min-width: 0; margin-bottom: 16px }
-.tile-heading > .home-badge { margin-left: auto; padding-inline: 6px }
-.tile-heading > .home-badge .home-symbol, .tile-heading > .home-badge svg { width: 12px; height: 12px }
-.tile-identity { min-width: 0; display: grid; align-self: center; line-height: 1.28 }
-.tile-identity strong { font-size: 15px; line-height: 1.24; letter-spacing: -.025em }
-.tile-category { font-size: 13px; color: var(--lane-muted); margin-top: 3px }
-.tile-category, .tile-identity strong, .tile-outlet strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.tile-heading { display: flex; align-items: center; gap: 10px; min-width: 0 }
+.tile-heading > .home-badge { margin-left: auto; padding: 2px 7px; font-size: 11px }
+.tile-heading > .home-badge .home-symbol, .tile-heading > .home-badge svg { width: 11px; height: 11px }
+.tile-dot {
+  width: 8px; height: 8px; border-radius: 50%; margin-left: auto; flex: none;
+  background: var(--lane-muted); opacity: .45;
+}
+.tile-dot[data-tone=good] { background: var(--lane-green); opacity: 1; box-shadow: 0 0 0 3px var(--lane-good-bg) }
+.tile-identity { flex: 1; min-width: 0 }
+.tile-identity strong { display: block; font-size: 14.5px; font-weight: 700; line-height: 1.24; letter-spacing: -.015em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .home-tile .tile-icon, .home-tile .appicon, .home-tile .appimg {
-  width: 37px; height: 37px; flex: 0 0 37px; border-radius: 8px;
+  width: 30px; height: 30px; flex: 0 0 30px; border-radius: 8px;
 }
 .home-tile .tile-icon {
   background-image: var(--lane-icons);
-  background-repeat: no-repeat; background-size: 46.25px auto;
+  background-repeat: no-repeat; background-size: 37.5px auto;
 }
-.tile-icon.codex { background-position: 0 -46.25px }
-.tile-icon.antigravity { background-position: 0 -83.25px }
-.tile-icon.terminal { background-position: 0 -120.25px }
-.tile-icon.system { background-position: 0 -157.25px }
-.tile-detail { display: flex; align-items: center; gap: 8px; min-height: 29px; min-width: 0; font-size: 13px; color: var(--lane-muted) }
-.tile-detail .home-symbol, .tile-detail .home-symbol svg { width: 17px; height: 17px }
-.tile-outlet { gap: 6px }
-.tile-outlet strong { color: var(--lane-ink); margin-left: 1px; font-size: 13px }
-.tile-outlet > span { white-space: nowrap }
-.tile-outlet.has-chevron::after { margin-left: auto }
-.tile-detail .home-badge { font-size: 13px; padding-inline: 10px }
-.tile-detail.tile-warning { color: var(--lane-bad); font-weight: 650 }
-.tile-detail.tile-setup { color: var(--lane-link); font-weight: 650; padding-left: 25px }
-.home-empty { grid-column: 1 / -1; min-height: 112px; padding: 16px; color: var(--lane-muted); border-radius: 11px; background: var(--lane-inset) }
-.traffic-panel .panel-heading { margin-bottom: 13px }
-.speed-metrics { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; margin-inline: -4px }
+.tile-icon.codex { background-position: 0 -37.5px }
+.tile-icon.antigravity { background-position: 0 -67.5px }
+.tile-icon.terminal { background-position: 0 -97.5px }
+.tile-icon.system { background-position: 0 -127.5px }
+.tile-bottom { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; font-size: 13px; color: var(--lane-muted) }
+.tile-outlet { display: inline-flex; align-items: center; gap: 6px; min-width: 0; color: var(--lane-ink); font-weight: 620 }
+.tile-outlet .home-symbol, .tile-outlet .home-symbol svg { width: 15px; height: 15px; color: var(--lane-muted); flex: none }
+.tile-outlet strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 620 }
+.tile-bottom .home-badge { font-size: 12px; padding: 2px 8px; flex: none }
+.tile-warning { color: var(--lane-bad); font-weight: 650 }
+.tile-setup { color: var(--lane-link); font-weight: 650 }
+.home-empty { grid-column: 1 / -1; min-height: 112px; padding: 16px; color: var(--lane-muted); border-radius: 12px; background: var(--lane-inset) }
+.traffic-panel .panel-heading { margin-bottom: 14px }
+.speed-metrics { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px }
 .speed-metric {
-  display: grid; grid-template-columns: auto minmax(0,1fr); align-items: center; gap: 14px;
-  min-height: 66px; border-radius: 11px; padding: 7px 14px; background: var(--lane-inset);
+  display: grid; grid-template-columns: auto minmax(0,1fr); align-items: center; gap: 12px;
+  min-height: 60px; border-radius: 12px; padding: 8px 14px; background: var(--lane-inset);
 }
-.speed-metric > .home-symbol, .speed-metric > .home-symbol svg { color: var(--lane-download); width: 23px; height: 23px }
+.speed-metric > .home-symbol, .speed-metric > .home-symbol svg { color: var(--lane-download); width: 20px; height: 20px }
 .speed-metric:nth-child(2) > .home-symbol { color: var(--lane-upload) }
 .speed-metric small { display: block; color: var(--lane-muted); font-size: 12px }
-.speed-metric strong { display: block; font-size: clamp(16px, 2vw, 22px); white-space: nowrap; letter-spacing: -.025em }
-.traffic-chart { display: block; width: calc(100% + 8px); margin: 12px -4px 0 }
+.speed-metric strong { display: block; font-size: clamp(16px, 1.8vw, 20px); white-space: nowrap; letter-spacing: -.02em }
+.traffic-chart { display: block; width: 100%; margin: 12px 0 0 }
 .traffic-chart text { fill: var(--lane-muted); font: 12px -apple-system, BlinkMacSystemFont, sans-serif }
 .traffic-chart .grid-line { stroke: var(--lane-line); opacity: .6 }
 .traffic-chart .series-line { fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round }
 .traffic-chart .series-dot { fill: currentColor }
 .traffic-chart .download { color: var(--lane-download) }
 .traffic-chart .upload { color: var(--lane-upload) }
-.chart-legend { display: flex; justify-content: center; gap: 22px; margin: 10px 0 14px; font-size: 13px; font-weight: 650 }
-.chart-legend span { display: inline-flex; align-items: center; gap: 8px }
-.chart-legend span::before { content: ""; width: 10px; height: 10px; border-radius: 50%; background: var(--lane-download) }
-.chart-legend span+span::before { background: var(--lane-upload) }
 .traffic-footer {
-  display: flex; align-items: center; justify-content: space-between; gap: 8px 12px; padding: 11px 16px 4px;
-  margin: auto -16px 0; border-top: 1px solid var(--lane-line); color: var(--lane-muted); font-size: 13px;
+  display: flex; align-items: center; justify-content: space-between; gap: 8px 12px; padding: 12px 0 0;
+  margin-top: auto; border-top: 1px solid var(--lane-line); color: var(--lane-muted); font-size: 13px;
 }
 .traffic-footer-stats { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 14px; width: 100%; min-width: 0 }
 .traffic-footer strong { color: var(--lane-ink); font-variant-numeric: tabular-nums }
@@ -1285,39 +1265,35 @@ body[data-view=settings] h1 { font-size: 30px; font-weight: 760; color: var(--la
 .settings-listener .tile-icon.antigravity { background-position-y: -306.92px }
 .settings-listener .tile-icon.terminal { background-position-y: -94.25px }
 .settings-listener .tile-icon.system { background-position-y: -123.25px }
-.settings-group { padding-bottom: 8px }
-.settings-general { padding-top: 12px; padding-bottom: 5px }
-.settings-general .setting-row { min-height: 59px }
-.settings-group-title { display: flex; align-items: center; gap: 9px; margin-bottom: 3px }
-.settings-group-title svg { color: var(--lane-link); width: 22px; height: 22px }
+.settings-group { padding: 14px 20px 8px }
+.settings-general { padding-top: 14px; padding-bottom: 8px }
+.settings-general .setting-row { min-height: 50px }
+.settings-group-title { font-size: 13.5px; font-weight: 700; color: var(--lane-muted); letter-spacing: .01em; margin-bottom: 4px }
 .setting-row {
-  display: grid; grid-template-columns: auto minmax(0,1fr) auto; gap: 13px; align-items: center;
-  min-height: 60px; padding: 7px 8px 7px 0;
+  display: grid; grid-template-columns: auto minmax(0,1fr) auto; gap: 12px; align-items: center;
+  min-height: 52px; padding: 7px 2px 7px 0;
 }
 .setting-row + .setting-row { border-top: 1px solid var(--lane-line) }
 .setting-row[hidden] + .setting-row, .setting-row:first-of-type { border-top: 0 }
-.setting-row h3 { font-size: 15px; line-height: 1.24; font-weight: 690 }
+.setting-row h3 { font-size: 14.5px; line-height: 1.25; font-weight: 660 }
 .setting-row h3 label { cursor: pointer }
-.setting-row p { margin-top: 3px; line-height: 1.3 }
+.setting-row p { margin-top: 2px; font-size: 12.5px; color: var(--lane-muted); line-height: 1.35 }
 .settings-segments {
-  display: grid; gap: 2px; padding: 3px; min-width: 0; border-radius: 13px; background: var(--lane-inset);
+  display: grid; gap: 2px; padding: 3px; min-width: 0; border-radius: 11px; background: var(--lane-inset);
   color: var(--lane-ink);
 }
-.settings-modes { width: min(340px,100%); grid-template-columns: repeat(2,minmax(0,1fr)); border: 1px solid var(--lane-line) }
-.settings-theme { width: min(324px,32vw); grid-template-columns: repeat(3,minmax(0,1fr)) }
+.settings-theme { width: min(228px, 32vw); grid-template-columns: repeat(3,minmax(0,1fr)) }
 .settings-segments button {
-  display: flex; justify-content: center; align-items: center; gap: 6px; min-height: 30px;
-  padding: 3px 6px; border-radius: 10px; border: 0; background: transparent; font-size: 14px; white-space: nowrap;
+  display: flex; justify-content: center; align-items: center; gap: 5px; min-height: 30px;
+  padding: 3px 8px; border-radius: 8px; border: 0; background: transparent; font-size: 13px; font-weight: 640; white-space: nowrap;
 }
-.settings-modes button { font-size: 14px }
 .embedded-service-box {
-  display: grid; grid-template-columns: auto minmax(0,1fr) auto; gap: 12px; align-items: center;
-  margin-top: 12px; padding: 11px 13px; border: 1px solid var(--lane-line); border-radius: 12px; background: var(--lane-tile);
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px 14px;
+  margin-top: 13px; padding: 11px 14px; border: 1px solid var(--lane-line); border-radius: 12px; background: var(--lane-tile);
 }
-.embedded-service-box h3 { font-size: 14px; line-height: 1.25; font-weight: 680 }
-.embedded-service-box p { margin-top: 2px; font-size: 13px; color: var(--lane-muted); line-height: 1.35 }
-.embedded-meta { display: flex; flex-wrap: wrap; gap: 10px 18px; margin-top: 10px; font-size: 13px; color: var(--lane-muted) }
-.embedded-meta strong { color: var(--lane-ink); font-variant-numeric: tabular-nums }
+.embedded-service-copy { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; min-width: 0 }
+.embedded-service-copy h3 { font-size: 14px; line-height: 1.25; font-weight: 680 }
+.embedded-service-copy p { font-size: 12.5px; color: var(--lane-muted); line-height: 1.35 }
 .embedded-sub-list { display: grid; gap: 7px; margin-bottom: 10px }
 .embedded-sub-list:empty { display: none; margin-bottom: 0 }
 .custom-rules-list { display: grid; gap: 7px; max-height: 260px; overflow: auto; margin-top: 10px }
@@ -1547,7 +1523,6 @@ button.connection:hover:not(:disabled) { filter: brightness(.96); border-color: 
 <button type="button" id="watch" class="route-observe" disabled><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M1 12h5l3-9 5 18 4-12 2 3h3"/></svg><span id="routeWatchLabel">验证出口</span></button>
 <button type="button" id="routeAdd" class="route-primary"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v18M3 12h18"/></svg>添加应用</button>
 </div>
-<div id="settingsModeTabs" class="settings-segments settings-modes" role="group" aria-label="连接方式" hidden><button type="button" data-settings-mode="embedded" aria-pressed="true"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2 3 7v10l9 5 9-5V7l-9-5Zm0 20V12m0 0 9-5m-9 5L3 7"/></svg>内置内核<span class="settings-mode-live" title="当前运行中" hidden></span></button><button type="button" data-settings-mode="direct" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7h17m-4-4 4 4-4 4m5 6H4m4-4-4 4 4 4"/></svg>本机转发<span class="settings-mode-live" title="当前运行中" hidden></span></button></div>
 <div class="route-header-actions" id="nodesHeader" hidden>
 <button type="button" id="testAllNodes" class="route-observe"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M1 12h5l3-9 5 18 4-12 2 3h3"/></svg>全部测速</button>
 <button type="button" id="proxyAdd" class="route-primary"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v18M3 12h18"/></svg>添加代理</button>
@@ -1557,24 +1532,21 @@ button.connection:hover:not(:disabled) { filter: brightness(.96); border-color: 
 <button type="button" id="disconnectAll" class="proxy-danger"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 7h15m-4-4 4 4-4 4m5 6H5m4-4-4 4 4 4"/></svg>断开全部</button>
 </div>
 <div class="route-header-actions" id="ruleHeader" hidden><button type="button" id="refreshInspection">刷新规则</button></div>
-<button type="button" class="home-watch" id="homeWatch" disabled><span class="home-symbol" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M1 12h5l3-9 5 18 4-12 2 3h3"/></svg></span><span id="homeWatchLabel">验证出口</span></button>
 </header>
 <p class="alert" id="message" role="status" hidden></p>
 <section id="home" class="home-grid" aria-label="首页概览">
-<p id="homeWatchStatus" role="status" hidden></p>
 <section class="home-idle-banner" id="homeIdleBanner" hidden>
   <div class="home-idle-copy">
     <span class="settings-icon settings-accent"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2 3 7v10l9 5 9-5V7l-9-5Zm0 20V12m0 0 9-5m-9 5L3 7"/></svg></span>
-    <div><h2>代理引擎未运行</h2><p id="homeIdleDesc">当前处于预览/空闲状态，真实流量未被接管。可一键启动内置内核或本机转发。</p></div>
+    <div><h2>内置代理内核未运行</h2><p id="homeIdleDesc">当前处于预览状态，点击即可启动内置代理内核。</p></div>
   </div>
   <div class="home-idle-actions">
     <button type="button" id="homeStartEmbedded" class="route-primary">启动内置内核</button>
-    <button type="button" id="homeStartDirect" class="settings-button settings-tinted">启动本机转发</button>
   </div>
 </section>
 <div class="home-pair" id="homeKernelTop">
   <section class="home-panel network-panel" aria-labelledby="homeNetworkTitle">
-    <div class="panel-heading"><h2 id="homeNetworkTitle"><span class="heading-icon home-symbol" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="7" rx="1.5"/><rect x="3" y="14" width="18" height="7" rx="1.5"/><path d="M7 6.5h3m-3 11h3"/></svg></span>网络设置</h2><span id="homeTunBadge" class="home-badge">TUN 状态未知</span></div>
+    <div class="panel-heading"><h2 id="homeNetworkTitle">网络设置</h2></div>
     <div class="network-rows">
       <div class="network-row">
         <span class="home-symbol" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="12" rx="1.5"/><path d="M1 18h22"/></svg></span>
@@ -1589,36 +1561,21 @@ button.connection:hover:not(:disabled) { filter: brightness(.96); border-color: 
     </div>
   </section>
   <section class="home-panel" aria-labelledby="homeProxyTitle">
-    <div class="panel-heading"><h2 id="homeProxyTitle"><span class="heading-icon home-symbol" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="14" width="18" height="7" rx="1.5"/><path d="M6.5 17.5h.1m3.2 0h.1m3.2 0h.1m3.2 0h.1M17 14V8m-3-2.5a4.5 4.5 0 0 1 6 0M12 3a8 8 0 0 1 10 0"/></svg></span>代理模式</h2><span id="homeObserved" class="home-observed">最近观测 —</span></div>
+    <div class="panel-heading"><h2 id="homeProxyTitle">代理模式</h2></div>
     <div class="proxy-modes" role="group" aria-label="代理模式">
       <button type="button" data-proxy-mode="rule" aria-pressed="false" disabled><span class="home-symbol" aria-hidden="true"><svg viewBox="0 0 24 24"><path stroke-dasharray="1.5 3" d="M4 7h15M5 17h15"/><path d="m17 4 3 3-3 3M7 14l-3 3 3 3"/></svg></span>规则</button>
       <button type="button" data-proxy-mode="global" aria-pressed="false" disabled><span class="home-symbol" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg></span>全局</button>
       <button type="button" data-proxy-mode="direct" aria-pressed="false" disabled><span class="home-symbol" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m12 2 10 10-10 10L2 12Z"/><path d="M8 15v-4h8m-2-2 2 2-2 2"/></svg></span>直连</button>
     </div>
-    <p id="homeModeNote" class="proxy-mode-note">正在读取代理模式</p>
-    <label id="homeGlobalChoice" class="proxy-mode-note proxy-global-choice" hidden>全局出口<select id="homeGlobalNode"></select></label>
-  </section>
-</div>
-<div class="home-pair" id="homeDirectTop" hidden>
-  <section class="home-panel" aria-labelledby="homeDirectTitle">
-    <div class="panel-heading"><h2 id="homeDirectTitle"><span class="heading-icon home-symbol" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 7h17m-4-4 4 4-4 4m5 6H4m4-4-4 4 4 4"/></svg></span>本机转发服务</h2><span id="homeDirectBadge" class="home-badge" data-tone="good">运行中</span></div>
-    <div class="home-direct-summary"><span>监听端口 <strong id="homeDirectPortCount">0</strong> 个</span><span>上游服务器 <strong id="homeDirectServerCount">0</strong> 台</span></div>
-    <p class="network-description">每个应用拥有独立的本地 HTTP / SOCKS5 混合端口，无需开启 TUN 或系统代理。</p>
-    <div class="home-direct-actions">
-      <button type="button" id="homeDirectServers" class="settings-button settings-tinted">管理上游服务器</button>
-      <button type="button" id="homeDirectBypass" class="settings-button">编辑白名单</button>
-      <button type="button" id="homeDirectStop" class="settings-button settings-danger">停止转发</button>
-    </div>
-  </section>
-  <section class="home-panel" aria-labelledby="homeDirectPortsTitle">
-    <div class="panel-heading"><h2 id="homeDirectPortsTitle"><span class="heading-icon home-symbol" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3m5 0h5"/></svg></span>应用转发端口</h2><button type="button" class="home-link" id="homeDirectSettingsLink">全部端口</button></div>
-    <div class="home-direct-ports" id="homeDirectPorts"><p class="muted">暂无监听端口。</p></div>
+    <div id="homeModeSummary" class="proxy-mode-summary"><span>当前分流</span><strong id="homeModeNote">正在读取</strong></div>
+    <label id="homeGlobalChoice" class="proxy-global-choice" hidden><span>全局出口</span><select id="homeGlobalNode"></select></label>
   </section>
 </div>
 <div class="home-pair details">
   <section class="home-panel apps-panel" aria-labelledby="homeAppsTitle">
     <div class="panel-heading"><h2 id="homeAppsTitle">应用分流</h2><button type="button" class="home-link" id="homeManage">管理全部</button></div>
     <div id="homeApps" class="home-apps"><p class="home-empty">正在读取应用分流…</p></div>
+    <button type="button" class="home-tile-add" id="homeAddApp" hidden><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span>添加应用分流</span></button>
   </section>
   <section class="home-panel traffic-panel" aria-labelledby="homeTrafficTitle">
     <div class="panel-heading"><h2 id="homeTrafficTitle">实时流量</h2><button type="button" class="home-link" id="homeConnections">活跃连接</button></div>
@@ -1636,7 +1593,6 @@ button.connection:hover:not(:disabled) { filter: brightness(.96); border-color: 
       <g class="upload"><path id="upFill" fill="url(#upArea)"/><path class="series-line" id="upLine"/><g id="upDots"></g></g>
       <text id="homeChartEmpty" x="212" y="78" text-anchor="middle">等待流量采样</text>
     </svg>
-    <div class="chart-legend" aria-hidden="true"><span>下载</span><span>上传</span></div>
     <div class="traffic-footer">
       <div class="traffic-footer-stats"><span>端口 <strong id="homePort">—</strong></span><span>总流量 <strong id="homeTotal">—</strong></span></div>
     </div>
@@ -1648,8 +1604,6 @@ button.connection:hover:not(:disabled) { filter: brightness(.96); border-color: 
   <div class="route-tabs" role="group" aria-label="筛选分流状态">
     <button type="button" data-route-filter="all" id="routeFilterAll" aria-pressed="true">全部 <span id="routeTotal">0</span></button>
     <button type="button" data-route-filter="mismatch" aria-pressed="false">异常 <span id="routeMismatch">0</span></button>
-    <button type="button" data-route-filter="pending" aria-pressed="false">待验证 <span id="routePending">0</span></button>
-    <button type="button" data-route-filter="consistent" aria-pressed="false">已一致 <span id="routeConsistent">0</span></button>
   </div>
   <label class="route-search">
     <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg>
@@ -1705,7 +1659,7 @@ button.connection:hover:not(:disabled) { filter: brightness(.96); border-color: 
  <div class="route-footer-actions">
   <button type="button" class="home-link" id="routeDemoTrigger" hidden>模拟场景</button>
   <button type="button" class="home-link" id="routeQuickUndo" hidden>撤回上次切换</button>
-  <button type="button" class="home-link" id="routePresetButton" aria-controls="routePresets" aria-expanded="false"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m3 7 9-4 9 4-9 5-9-5Zm0 5 9 5 9-5M3 17l9 5 9-5"/></svg>分流方案</button>
+  <span class="muted" style="font-size:13px">点击任意应用查看分流详情</span>
  </div>
 </footer>
 </section>
@@ -1717,20 +1671,12 @@ button.connection:hover:not(:disabled) { filter: brightness(.96); border-color: 
 <section id="resources" class="proxy-subpage" hidden>
   <div class="proxy-filter">
     <div class="proxy-selects">
-      <select id="resourceSource" aria-label="节点来源"><option value="">全部来源</option></select>
+      <select id="resourceSource" aria-label="节点来源" hidden><option value="">全部来源</option></select>
       <select id="resourceRegion" aria-label="节点地区"><option value="">全部地区</option></select>
       <select id="resourceSort" aria-label="节点排序"><option value="">默认排序</option><option value="delay">延迟优先</option></select>
-      <div class="proxy-filter-chips" role="group" aria-label="节点属性筛选">
-        <button type="button" id="filterAlive" class="filter-chip" aria-pressed="false">仅可用</button>
-        <button type="button" id="filterUdp" class="filter-chip" aria-pressed="false">支持 UDP</button>
-      </div>
     </div>
     <div class="proxy-search-tools">
       <label class="route-search proxy-search"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg><input type="search" id="resourceSearch" aria-label="搜索节点" placeholder="搜索节点名称、地区或协议…" autocomplete="off"></label>
-      <div class="proxy-view-modes" role="group" aria-label="节点展示方式">
-        <button type="button" id="nodesGrid" aria-label="卡片视图" aria-pressed="true"><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg></button>
-        <button type="button" id="nodesList" aria-label="列表视图" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M7 6h14M7 12h14M7 18h14M3 6h.01M3 12h.01M3 18h.01"/></svg></button>
-      </div>
     </div>
   </div>
   <p class="proxy-progress" id="nodeProgress" role="status" hidden></p>
@@ -1779,7 +1725,7 @@ button.connection:hover:not(:disabled) { filter: brightness(.96); border-color: 
     </section>
     <div id="rulesOrderSection">
       <div class="proxy-filter">
-        <div class="proxy-selects"><button type="button" id="resourceConnections">返回活跃连接</button><button type="button" id="clearRuleMatch" hidden>清除命中规则筛选</button></div>
+        <div class="proxy-selects"><button type="button" id="clearRuleMatch" hidden>清除命中规则筛选</button></div>
         <label class="route-search proxy-search"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg><input id="ruleSearch" type="search" aria-label="搜索规则" placeholder="搜索匹配条件、类型或策略…" autocomplete="off"></label>
       </div>
       <div class="workspace-card tablewrap" tabindex="0" role="region" aria-label="规则顺序表"><table class="inspection-table rules-table">
@@ -1796,31 +1742,23 @@ button.connection:hover:not(:disabled) { filter: brightness(.96); border-color: 
 
 <section id="settings" class="settings-stack" hidden>
 <section class="settings-card settings-connection" id="embeddedSettings">
- <div class="settings-card-head"><span class="settings-icon settings-accent"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2 3 7v10l9 5 9-5V7l-9-5Zm0 20V12m0 0 9-5m-9 5L3 7"/></svg></span><div><h2>内置 Mihomo 内核</h2><p>软件内置代理内核，无需第三方客户端，自动维护应用分流规则与智能选路</p></div><div class="settings-head-actions"><span class="settings-status" id="embeddedSettingsStatus" role="status">正在读取</span><button type="button" id="embeddedStop" class="settings-button settings-danger" hidden><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 0-18 0 9 9 0 1 0 18 0ZM9 9h6v6H9Z"/></svg>停止内核</button><button type="button" id="embeddedStart" class="route-primary"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 4l14 8-14 8V4z"/></svg><span id="embeddedStartLabel">启动内置内核</span></button></div></div>
- <div class="embedded-meta" id="embeddedMeta"><span>监听端口 <strong id="embeddedPortVal">17890</strong></span><span>运行方式 <strong id="embeddedRunnerVal">—</strong></span><span>已保存订阅 <strong id="embeddedSubCountVal">0</strong> 个</span><span>自定义规则 <strong id="embeddedRuleCountVal">0</strong> 条</span></div>
+ <div class="settings-card-head"><span class="settings-icon settings-accent"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2 3 7v10l9 5 9-5V7l-9-5Zm0 20V12m0 0 9-5m-9 5L3 7"/></svg></span><div><h2>内置代理内核</h2><p id="embeddedSummaryDesc">正在读取内核状态…</p></div><div class="settings-head-actions"><span class="settings-status" id="embeddedSettingsStatus" role="status">正在读取</span><button type="button" id="embeddedStop" class="settings-button settings-danger" hidden>停止</button><button type="button" id="embeddedStart" class="route-primary"><span id="embeddedStartLabel">启动</span></button></div></div>
  <p class="settings-inline-status" id="embeddedBootError" role="alert" data-error="true" hidden></p>
  <div class="embedded-service-box">
-  <span class="settings-icon"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3 4 6v6c0 4 3.5 7 8 9 4.5-2 8-5 8-9V6l-8-3Zm-4 8 3 3 5-5"/></svg></span>
-  <div><h3>系统守护服务（免密 TUN）</h3><p id="embeddedServiceDesc">安装一次常驻系统服务（ProxyPanelService），后续在首页开启/关闭虚拟网卡 TUN 无需再次输入密码。</p></div>
-  <div class="settings-row-actions"><span class="settings-status" id="embeddedServiceStatus" role="status">未安装</span><button type="button" id="embeddedInstallService" class="settings-button settings-tinted">安装服务模式</button><button type="button" id="embeddedUninstallService" class="settings-button settings-danger" hidden>卸载服务</button></div>
+  <div class="embedded-service-copy"><h3>免密 TUN 服务</h3><p id="embeddedServiceDesc">安装后开关虚拟网卡无需输入密码</p></div>
+  <div class="settings-row-actions"><span class="settings-status" id="embeddedServiceStatus" role="status">未安装</span><button type="button" id="embeddedInstallService" class="settings-button settings-tinted">安装服务</button><button type="button" id="embeddedUninstallService" class="settings-button" hidden>卸载</button></div>
  </div>
 </section>
-<section class="settings-card settings-connection" id="directSettings" hidden>
- <div class="settings-card-head"><span class="settings-icon settings-accent"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7h17m-4-4 4 4-4 4m5 6H4m4-4-4 4 4 4"/></svg></span><div><h2>本机转发服务</h2><p>无需 Mihomo 内核，为应用提供独立 HTTP / SOCKS5 混合端口</p></div><div class="settings-head-actions"><span class="settings-status" id="directSettingsStatus" role="status">未运行</span><button type="button" id="directToDemo" class="settings-button settings-danger" hidden><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 0-18 0 9 9 0 1 0 18 0ZM9 9h6v6H9Z"/></svg>停止转发</button><button type="button" id="enableDirect" class="route-primary" ><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7h17m-4-4 4 4-4 4m5 6H4m4-4-4 4 4 4"/></svg>启动转发</button></div></div>
- <div class="settings-listeners" id="settingsListeners" aria-label="应用转发端口"></div>
-</section>
 <section class="settings-card settings-group settings-general">
- <h2 class="settings-group-title"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16M8 4v4m8 2v4m-6 2v4"/></svg>通用设置</h2>
- <div class="setting-row"><span class="settings-icon"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 4h18v12H3zM9 20h6m-3-4v4"/></svg></span><div class="setting-label"><h3>外观主题</h3><p>设置应用界面外观，支持跟随系统</p></div><div class="settings-segments settings-theme" role="group" aria-label="外观主题"><button type="button" data-setting-theme="light" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 8a4 4 0 1 0 0 8 4 4 0 1 0 0-8ZM12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M19 5l-2 2M7 17l-2 2"/></svg>浅色</button><button type="button" data-setting-theme="dark" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9"/></svg>深色</button><button type="button" data-setting-theme="auto" aria-pressed="true"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 4h18v12H3zM9 20h6m-3-4v4"/></svg>自动</button></div></div>
- <div class="setting-row"><span class="settings-icon"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2v10m4.95-7.05a7 7 0 1 1-9.9 0"/></svg></span><div class="setting-label"><h3><label for="settingsLogin">开机自启（登录时启动）</label></h3><p>登录 macOS 后自动打开代理分配并恢复内置内核</p></div><input type="checkbox" role="switch" class="settings-switch" id="settingsLogin" aria-label="开机自启"></div>
- <div class="setting-row"><span class="settings-icon"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 7h12v13H4zM8 4h12v13h-4"/></svg></span><div class="setting-label"><h3><label for="settingsPin">窗口置顶显示</label></h3><p>将主窗口保持在其他窗口之上，便于实时观察</p></div><input type="checkbox" role="switch" class="settings-switch" id="settingsPin" aria-label="窗口置顶显示"></div>
+ <h2 class="settings-group-title">通用</h2>
+ <div class="setting-row"><span class="settings-icon"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 4h18v12H3zM9 20h6m-3-4v4"/></svg></span><div class="setting-label"><h3>外观主题</h3></div><div class="settings-segments settings-theme" role="group" aria-label="外观主题"><button type="button" data-setting-theme="light" aria-pressed="false">浅色</button><button type="button" data-setting-theme="dark" aria-pressed="false">深色</button><button type="button" data-setting-theme="auto" aria-pressed="true">自动</button></div></div>
+ <div class="setting-row"><span class="settings-icon"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2v10m4.95-7.05a7 7 0 1 1-9.9 0"/></svg></span><div class="setting-label"><h3><label for="settingsLogin">开机自启</label></h3></div><input type="checkbox" role="switch" class="settings-switch" id="settingsLogin" aria-label="开机自启"></div>
+ <div class="setting-row"><span class="settings-icon"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 7h12v13H4zM8 4h12v13h-4"/></svg></span><div class="setting-label"><h3><label for="settingsPin">窗口置顶</label></h3></div><input type="checkbox" role="switch" class="settings-switch" id="settingsPin" aria-label="窗口置顶"></div>
 </section>
 <section class="settings-card settings-group">
- <h2 class="settings-group-title" id="settingsMaintenanceTitle"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m3 7 9-4 9 4-9 5-9-5Zm0 5 9 5 9-5M3 17l9 5 9-5"/></svg>数据与诊断</h2>
- <div class="setting-row" id="settingsServerRow"><span class="settings-icon"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 4h18v6H3Zm0 10h18v6H3Zm4-7h.1m0 10h.1"/></svg></span><div class="setting-label"><h3>上游代理服务器</h3><p>管理手动 HTTP / HTTPS / SOCKS5 服务器（密码走系统钥匙串）</p></div><button type="button" class="home-link settings-tail" id="settingsServerManager">管理服务器</button></div>
- <div class="setting-row"><span class="settings-icon"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 7l8-4 8 4-8 4-8-4Zm0 0v5l8 4 8-4V7M4 13v4l8 4 8-4v-4"/></svg></span><div class="setting-label"><h3>配置备份与恢复</h3><p>导入或导出当前的应用分流方案（JSON，不包含密钥与订阅链接）</p></div><div class="settings-row-actions"><button type="button" id="settingsImport" class="settings-button" ><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v13m-5-5 5 5 5-5M5 21h14"/></svg>导入备份</button><button type="button" id="settingsExport" class="settings-button settings-tinted" ><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 21V4m-5 5 5-5 5 5"/></svg>导出备份</button><input id="settingsBackupFile" type="file" accept=".json,application/json" aria-label="完整配置备份文件" hidden></div></div>
- <div class="setting-row" id="settingsLogsRow" hidden><span class="settings-icon"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 5h16v14H4zM8 9h8m-8 4h5"/></svg></span><div class="setting-label"><h3>内置内核运行日志</h3><p>查看 Mihomo 订阅拉取、节点握手与报错输出，便于快速排障</p></div><button type="button" class="home-link settings-tail" id="settingsKernelLogs">查看日志</button></div>
- <div class="setting-row" id="settingsCacheRow" hidden><span class="settings-icon"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m13 12 6-8a2 2 0 0 1 3 2l-8 8m-4-4c-2 0-3 1-4 2l-3 4 5 5 7-5-5-6Zm-4 4 4 4"/></svg></span><div class="setting-label"><h3>清理内核缓存</h3><p>当出现网络异常、域名解析异常时，可手动清理 DNS / Fake-IP 缓存</p></div><button type="button" id="settingsFlush" class="settings-button settings-tinted" ><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 6h16m-11 0V3h6v3M7 6l1 15h8l1-15M10 10v7m4-7v7"/></svg>清理缓存</button></div>
+ <h2 class="settings-group-title" id="settingsMaintenanceTitle">维护与更新</h2>
+ <div class="setting-row"><span class="settings-icon"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 7l8-4 8 4-8 4-8-4Zm0 0v5l8 4 8-4V7M4 13v4l8 4 8-4v-4"/></svg></span><div class="setting-label"><h3>配置备份</h3></div><div class="settings-row-actions"><button type="button" id="settingsImport" class="settings-button">导入</button><button type="button" id="settingsExport" class="settings-button settings-tinted">导出</button><input id="settingsBackupFile" type="file" accept=".json,application/json" aria-label="完整配置备份文件" hidden></div></div>
+ <div class="setting-row" id="settingsDiagRow"><span class="settings-icon"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 5h16v14H4zM8 9h8m-8 4h5"/></svg></span><div class="setting-label"><h3>运行日志与缓存</h3></div><div class="settings-row-actions"><button type="button" id="settingsKernelLogs" class="settings-button">查看日志</button><button type="button" id="settingsFlush" class="settings-button settings-tinted">清理缓存</button></div></div>
  <div class="setting-row" id="settingsUpdateRow"><span class="settings-icon"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M21 12a9 9 0 0 1-15.5 6.3M3 12a9 9 0 0 1 15.5-6.3M18.5 3v4h-4M5.5 21v-4h4"/></svg></span><div class="setting-label"><h3>检查更新</h3><p id="settingsUpdateDesc">检查 GitHub Releases 新版本并支持直接更新</p><progress class="update-progress" id="settingsUpdateProgress" max="100" value="0" hidden></progress></div><div class="settings-update-actions"><span class="update-version-pill" id="settingsVersion">—</span><button type="button" class="settings-button settings-tinted" id="settingsUpdateAction">检查更新</button></div></div>
 </section>
 </section>
@@ -2025,9 +1963,7 @@ function page(name,inspectionTab='connections',rule=null){
   if(!isHome&&name!=='manage'&&watching)stopWatch();
   if(!isProxy){connectionRequest?.abort();connectionRequest=null}
   document.body.dataset.view=isProxy?'proxy':name;
-  $('homeWatch').hidden=!isHome||Boolean(state?.mock);
   $('legacyHeaderMeta').hidden=isHome||isProxy||name==='manage'||name==='settings';
-  $('settingsModeTabs').hidden=name!=='settings';
   $('proxyTabs').hidden=!isProxy;
   $('routeHeaderActions').hidden=name!=='manage';
   if(name!=='inspection'&&!$('inspection').hidden)leaveInspection();
@@ -2046,7 +1982,7 @@ function page(name,inspectionTab='connections',rule=null){
   if(name==='inspection'&&(changed||inspectionView!==inspectionTab||rule))switchInspection(inspectionTab,rule);
   if(isHome&&changed){refreshHomeOverview();refreshHomeTraffic()}
   if(name==='settings'){
-    if(changed)setSettingsMode(isDirectMode()?'direct':'embedded');
+    if(changed)setSettingsMode('embedded');
     updateSettingsButtons();readBuildInfo().catch(()=>{});
   }
   if(changed)window.scrollTo(0,0);
@@ -2199,7 +2135,6 @@ function renderDirectServers(data, fromRender=false){
 function buttons(){
   $('homeSystemProxy').disabled=$('homeTun').disabled=busy;
   $('homeStartEmbedded').disabled=busy||!state?.embedded?.available;
-  $('homeStartDirect').disabled=busy;
   const unavailable=state&&invalidTargets(), missing=state&&orphaned().some(key=>targetsForMode()[key]);
   const draft=cleanDraft(), any=Object.keys(draft).length>0;
   $('sceneWarning').hidden=!unavailable;
@@ -2231,8 +2166,6 @@ function buttons(){
   $('routeQuickUndo').disabled=busy||snapshotStale||!state?.canUndo;
   $('refresh').disabled=busy;
   $('trackSystem').disabled=busy||profiles.items.some(item=>item.id===systemId);
-  $('enableDirect').disabled=busy||isDirectMode();
-  $('directToDemo').hidden=!isDirectMode();$('directToDemo').disabled=busy;
   $('directSaveBtn').disabled=busy;$('directCancelEdit').disabled=busy;
   $('directTestConnection').disabled=busy||Boolean(proxyProbe);
   $('proxySubscriptionForm').querySelectorAll('button[type=submit]').forEach(button=>{button.disabled=busy});
@@ -2657,7 +2590,6 @@ function setRouteFilter(value,clearQuery=false){
 }
 function setRoutePresets(open, move=true){
   $('routePresets').hidden=!open;
-  $('routePresetButton').setAttribute('aria-expanded',String(open));
   if(open&&move)$('routePresets').scrollIntoView({block:'start'});
 }
 function rows(focusApp){
@@ -2672,14 +2604,10 @@ function rows(focusApp){
     row.label,row.app,row.group,row.selected,row.node
   ].some(value=>value?.toLocaleLowerCase().includes(query)));
   const isMismatch=row=>!snapshotStale&&valid(row)&&row.status==='不一致';
-  const consistent=matched.filter(consistentRoute).length;
   const mismatch=matched.filter(isMismatch).length;
-  const pending=matched.length-consistent-mismatch;
   $('routeTotal').textContent=matched.length;
   $('routeMismatch').textContent=mismatch;
-  $('routePending').textContent=pending;
-  $('routeConsistent').textContent=consistent;
-  const visible=matched.filter(row=>routeFilter==='all'||(routeFilter==='consistent'?consistentRoute(row):routeFilter==='mismatch'?isMismatch(row):!consistentRoute(row)&&!isMismatch(row)));
+  const visible=matched.filter(row=>routeFilter==='all'||isMismatch(row));
   const cards=new Map();
   const content=visible.map(row=>{
     const label=row.label||row.app,open=inspectedApp===row.app;
@@ -2731,7 +2659,6 @@ function updateRouteControls(){
 }
 document.querySelectorAll('[data-route-filter]').forEach(button=>button.onclick=()=>setRouteFilter(button.dataset.routeFilter));
 $('routeSearch').oninput=()=>{if(state)rows()};
-$('routePresetButton').onclick=()=>setRoutePresets($('routePresets').hidden);
 
 function resourceKind(resource){
   if(resource.group)return 'group';
@@ -2935,6 +2862,7 @@ function showResources(focusName){
   const other=all.filter(resource=>resourceKind(resource)!=='node');
   syncProxyOptions($('resourceSource'),'全部来源'+(sources.length?' ('+sources.length+')':''),
     sources.map(item=>['source:'+item,item]).concat(other.length?[['kind:other','策略组与内置策略']]:[]));
+  $('resourceSource').hidden=sources.length<=1&&!$('resourceSource').value;
   const regions=[...new Set(nodes.map(resource=>nodeRegion(resource.name)?.[1]||'其他地区'))];
   syncProxyOptions($('resourceRegion'),'全部地区',regions.map(value=>[value,value]));
   const term=$('resourceSearch').value.trim().toLocaleLowerCase();
@@ -2943,8 +2871,6 @@ function showResources(focusName){
   const candidates=source==='kind:other'?other:nodes;
   let filtered=candidates.filter(resource=>{
     const area=nodeRegion(resource.name)?.[1]||'其他地区', labels=resourceSources(resource);
-    if(filterOnlyAlive&&(resource.inactive||resource.alive===false))return false;
-    if(filterOnlyUdp&&resource.udp!==true)return false;
     return (!source||source==='kind:other'||labels.some(label=>source==='source:'+label))&&
       (!region||source==='kind:other'||region===area)&&
       inspectionIncludes(term,[resource.name,resource.type,area,...labels]);
@@ -2956,18 +2882,17 @@ function showResources(focusName){
       return da-db||a.name.localeCompare(b.name,'zh-CN');
     });
   }
-  const pageSize=resourceLayout==='list'?12:6;
+  const pageSize=9;
   const lastPage=Math.max(0,Math.ceil(filtered.length/pageSize)-1);
   resourcePage=Math.min(resourcePage,lastPage);
   const root=$('resourceRows'),current=focusName??(root.contains(document.activeElement)?document.activeElement.dataset.resourceDetail:null);
-  root.dataset.layout=resourceLayout;
+  root.dataset.layout='grid';
   const visible=filtered.slice(resourcePage*pageSize,(resourcePage+1)*pageSize);
   root.replaceChildren(...(visible.length?visible.map(resource=>buildNodeCard(resource,all)):[el('p',
-    !state?(snapshotStale?'读取节点失败，请刷新重试。':'正在读取节点…'):candidates.length?'没有匹配的节点。':'当前接入方式没有可显示的节点。','proxy-empty')]));
+    !state?(snapshotStale?'读取节点失败，请刷新重试。':'正在读取节点…'):candidates.length?'没有匹配的节点。':'当前暂无可显示的节点。','proxy-empty')]));
   if(current)[...root.querySelectorAll('[data-resource-detail]')].find(button=>button.dataset.resourceDetail===current)?.focus({preventScroll:true});
-  const providers=proxyProviders.length||new Set(nodes.flatMap(resource=>resource.providerSources||[resource.provider]).filter(Boolean)).size;
   const last=Math.max(0,...nodes.filter(resource=>!resource.inactive).map(resource=>delayForResource(resource)?.time||0).filter(Number.isFinite));
-  $('resourceCount').textContent='订阅来源 '+providers+' 个 · 手动服务器 '+directInfo.servers.length+' 台'+(last?' · 最近测速 '+clockLabel(last):'');
+  $('resourceCount').textContent='共 '+nodes.length+' 个节点'+(last?' · 最近测速 '+clockLabel(last):'');
   $('resourcePager').hidden=lastPage===0;
   $('resourcePageLabel').textContent=(resourcePage+1)+' / '+(lastPage+1);
   $('resourcePrev').disabled=resourcePage===0;$('resourceNext').disabled=resourcePage===lastPage;
@@ -2976,16 +2901,8 @@ function showResources(focusName){
 }
 function filterResources(){resourcePage=0;showResources()}
 $('resourceSearch').oninput=$('resourceSource').onchange=$('resourceRegion').onchange=$('resourceSort').onchange=filterResources;
-$('filterAlive').onclick=()=>{filterOnlyAlive=!filterOnlyAlive;$('filterAlive').setAttribute('aria-pressed',String(filterOnlyAlive));filterResources()};
-$('filterUdp').onclick=()=>{filterOnlyUdp=!filterOnlyUdp;$('filterUdp').setAttribute('aria-pressed',String(filterOnlyUdp));filterResources()};
 $('resourcePrev').onclick=()=>{resourcePage--;showResources()};
 $('resourceNext').onclick=()=>{resourcePage++;showResources()};
-for(const [id,layout] of [['nodesGrid','grid'],['nodesList','list']])$(id).onclick=()=>{
-  resourceLayout=layout;
-  $('nodesGrid').setAttribute('aria-pressed',String(layout==='grid'));
-  $('nodesList').setAttribute('aria-pressed',String(layout==='list'));
-  filterResources();
-};
 $('testAllNodes').onclick=()=>{
   const names=proxyNodeResources().filter(canTestNode).map(item=>item.name);
   if(!names.length||busy||snapshotStale)return;
@@ -3066,7 +2983,6 @@ function showObservationTime(text){
   $('stamp').textContent=text;
   $('routeStamp').textContent=snapshotStale?text:text.replace('最近读取','最近观测');
   $('refresh').title='刷新观测 · '+text;
-  $('homeObserved').textContent=snapshotStale?'最近观测 —':text.replace('最近读取','最近观测');
 }
 const inspectionPageSize=20;
 let inspectionView='connections', inspectionPage=0, inspectionData=null, inspectionRequest=null;
@@ -3457,7 +3373,6 @@ $('connectionApp').onchange=()=>{connectionAppFilter=$('connectionApp').value;fi
 $('connectionNode').onchange=()=>{connectionNodeFilter=$('connectionNode').value;filterInspection()};
 $('connectionProtocol').onchange=filterInspection;
 $('clearRuleMatch').onclick=()=>{matchedRule=null;$('clearRuleMatch').hidden=true;filterInspection();$('ruleSearch').focus()};
-$('resourceConnections').onclick=()=>openConnections();
 $('inspectionPrev').onclick=()=>{inspectionPage--;renderInspection()};
 $('inspectionNext').onclick=()=>{inspectionPage++;renderInspection()};
 setInterval(()=>{
@@ -4074,84 +3989,32 @@ function homeSwitch(id,label,value){
 }
 function showHomeNetworks(){
   const fresh=state&&!snapshotStale;
-  const forwarder=homeUsesForwarder();
   const isMock=Boolean(state?.mock);
   const tun=fresh&&!isMock?state.kernel?.tunEnable:null;
   $('homeIdleBanner').hidden=!isMock;
   $('homeStartEmbedded').disabled=busy||!state?.embedded?.available;
-  $('homeStartDirect').disabled=busy;
-  $('homeKernelTop').hidden=forwarder;
-  $('homeDirectTop').hidden=!forwarder;
-  if(!$('home').hidden)$('homeWatch').hidden=isMock;
-  if(forwarder)showHomeDirectTop();
-  $('homeTunBadge').textContent=!fresh?'TUN 状态未知':isMock?'引擎未运行':
-    tun===true?'TUN 已开启':tun===false?'TUN 未开启':'TUN 状态未知';
-  $('homeTunBadge').dataset.tone=!isMock&&tun===true?'good':'';
+  $('homeKernelTop').hidden=false;
   homeSwitch('homeTun','TUN',tun);
-  $('homePort').textContent=fresh&&!isMock?(state.kernel?.mixedPort??(forwarder?'按应用':'—')):'—';
-}
-function showHomeDirectTop(){
-  const listeners=Object.entries(state?.direct?.listeners||{}).filter(([,l])=>Number.isInteger(l.port)&&l.port>0);
-  $('homeDirectPortCount').textContent=String(listeners.length);
-  $('homeDirectServerCount').textContent=String((directInfo.servers||[]).length);
-  $('homeDirectBadge').textContent=snapshotStale?'状态待确认':'运行中 · '+listeners.length+' 端口';
-  $('homeDirectBadge').dataset.tone=snapshotStale?'warning':'good';
-  const root=$('homeDirectPorts');
-  const sig=JSON.stringify([snapshotStale,busy,listeners.map(([id,l])=>[id,labelOf(id),l.port,Boolean(l.canLaunch),l.shellCommand||''])]);
-  if(root.dataset.signature===sig)return;
-  root.dataset.signature=sig;
-  if(!listeners.length){
-    root.replaceChildren(el('p','暂无应用监听端口。可在下方「应用分流」添加应用。','muted'));
-    return;
-  }
-  const rows=listeners.map(([id,listener])=>{
-    const label=labelOf(id), addr='127.0.0.1:'+listener.port;
-    const row=el('div',undefined,'home-direct-port-row');
-    row.append(el('strong',label),el('code',addr));
-    const acts=el('div',undefined,'home-direct-port-acts');
-    const copy=el('button','复制地址');copy.type='button';copy.disabled=snapshotStale;
-    copy.onclick=async()=>{
-      try{await navigator.clipboard.writeText(addr);showToast('已复制 '+label+' 的转发地址（'+addr+'）')}
-      catch{showSettingsInfo(label+' 转发地址',el('p',addr))}
-    };
-    acts.append(copy);
-    if(listener.shellCommand){
-      const cmd=el('button','终端命令');cmd.type='button';cmd.disabled=snapshotStale;
-      cmd.onclick=async()=>{
-        try{await navigator.clipboard.writeText(listener.shellCommand);showToast('已复制 '+label+' 的终端代理命令')}
-        catch{const ta=el('textarea');ta.readOnly=true;ta.rows=3;ta.value=listener.shellCommand;showSettingsInfo(label+' 终端代理命令',ta)}
-      };
-      acts.append(cmd);
-    }
-    if(listener.canLaunch){
-      const launch=el('button','启动','route-primary');launch.type='button';launch.disabled=snapshotStale||busy;
-      launch.onclick=()=>run(async()=>{
-        const res=await api('launch-app',{app:id,confirm:true});
-        showToast('已带代理启动「'+res.launched+'」（端口 '+res.port+'）');
-      },false);
-      acts.append(launch);
-    }
-    row.append(acts);
-    return row;
-  });
-  root.replaceChildren(...rows);
+  $('homePort').textContent=fresh&&!isMock?(state.kernel?.mixedPort??'—'):'—';
 }
 function showHomeModes(){
   const current=homeKernelMode();
   const isMock=Boolean(state?.mock);
-  const supported=Object.hasOwn(homeModes,current)&&!homeUsesForwarder()&&!isMock;
+  const supported=Object.hasOwn(homeModes,current)&&!isMock;
   for(const button of homeModeButtons){
     button.setAttribute('aria-pressed',String(supported&&current===button.dataset.proxyMode));
     button.disabled=busy||snapshotStale||!supported;
   }
-  $('homeModeNote').textContent=snapshotStale?'读取失败，请刷新状态':
-    isMock?'启动内置内核后可切换规则、全局或直连模式':
-    homeUsesForwarder()?'本机转发按应用独立选择出口':
-    current==='global'&&!state.kernel?.globalProxy?'当前内核未报告可选的全局出口':
-    supported?homeModes[current].note:state?'当前代理模式未报告':'正在读取代理模式';
+  const activeApps=(state?.apps||[]).filter(valid).length;
+  $('homeModeNote').textContent=snapshotStale?'读取失败，请刷新':
+    isMock?'启动内核后可切换':
+    current==='global'&&!state.kernel?.globalProxy?'未报告全局出口':
+    current==='rule'?(activeApps?'按应用规则 · '+activeApps+' 个应用已生效':'按应用规则分流'):
+    current==='direct'?'所有流量直接连接':
+    supported?homeModes[current].label:'正在读取';
   const global=supported&&current==='global'&&!snapshotStale?state.kernel?.globalProxy:null,select=$('homeGlobalNode');
   $('homeGlobalChoice').hidden=!global;
-  $('homeModeNote').hidden=Boolean(global);
+  $('homeModeSummary').hidden=Boolean(global);
   if(global){
     const meta=resourceMetaMap();
     const desired=global.options.map(name=>[name,optionDisplay(name,meta.get(name))]);
@@ -4161,10 +4024,8 @@ function showHomeModes(){
     select.value=global.selected;
     select.disabled=busy||global.options.length<2;
   }
-  $('homeWatchLabel').textContent=snapshotStale?'刷新状态':watching?'停止验证':'验证出口';
-  $('homeWatch').disabled=busy||!snapshotStale&&!watching&&!state?.apps.some(valid);
 }
-function homeTile(row,resources,profile){
+function homeTile(row,resources){
   const label=row.label||row.app;
   const kind=row.system?'system':({Codex:'codex',Antigravity:'antigravity'})[row.app]||
     (label==='终端'||label==='Terminal'?'terminal':'');
@@ -4176,36 +4037,43 @@ function homeTile(row,resources,profile){
   if(tone)tile.dataset.tone=tone;
   const heading=el('span',undefined,'tile-heading'), identity=el('span',undefined,'tile-identity');
   const name=el('strong',label);name.title=label;
-  identity.append(name,el('span',row.system?'默认兜底':profile?.cli||row.app.startsWith('cli:')?'命令行工具':'桌面应用','tile-category'));
-  heading.append(kind?el('span',undefined,'tile-icon '+kind):routeAppIcon(row),identity,homeBadge(status,tone));
+  identity.append(name);
+  let statusEl;
+  if(status==='一致'||status==='未验证'){
+    statusEl=el('span',undefined,'tile-dot');
+    if(status==='一致')statusEl.dataset.tone='good';
+    statusEl.title=status==='一致'?'分流已一致':'等待新连接验证';
+  }else{
+    statusEl=homeBadge(status,tone);
+  }
+  heading.append(kind?el('span',undefined,'tile-icon '+kind):routeAppIcon(row),identity,statusEl);
   tile.append(heading);
   if(!bound&&!snapshotStale&&!modePaused){
-    const detail=el('span',undefined,'tile-detail');
-    detail.append(homeIcon('layers'),el('span',row.system&&homeUsesForwarder()?'按应用转发，不接管系统流量':'未绑定专用组'));
-    tile.append(detail,el('span','去设置','tile-detail tile-setup has-chevron'));
+    const bottom=el('span',undefined,'tile-bottom');
+    bottom.append(el('span','未绑定专用组'),el('span','去设置 ›','tile-setup'));
+    tile.append(bottom);
     tile.onclick=()=>{page('manage');setRouteGroup(row.app)};
     return tile;
   }
   const observed=bound&&!snapshotStale&&row.evidenceReason==='observed'&&row.node;
   const group=resources.get(row.selected);
   const node=observed&&tone==='bad'?'实测 '+row.node:
-    observed&&group?.group&&row.node!==row.selected?row.selected+' → '+row.node:
+    observed&&group?.group&&row.node!==row.selected?row.node:
     observed?row.node:!snapshotStale&&row.selected||'—';
-  const outlet=el('span',undefined,'tile-detail tile-outlet has-chevron'), route=el('strong',node);
+  const bottom=el('span',undefined,'tile-bottom');
+  const outlet=el('span',undefined,'tile-outlet'), route=el('strong',node);
   route.title=node;
-  outlet.append(homeIcon('globe'),el('span',observed||!row.selected||snapshotStale?'出口':'选定'),route);
-  tile.append(outlet);
-  const detail=el('span',undefined,'tile-detail');
+  outlet.append(homeIcon('globe'),route);
+  bottom.append(outlet);
   if(tone==='bad'&&row.check?.preemptedBy){
-    detail.classList.add('tile-warning');detail.append(homeIcon('warning'),el('span','规则抢先'));
+    bottom.append(el('span','规则抢先','tile-warning'));
   }else{
     const delay=!snapshotStale?delayForResource(resources.get(observed?row.node:row.selected))?.ms:null;
-    detail.append(homeIcon('bolt'),el('span','延迟'));
     if(delay>0){
-      const badge=homeBadge(delay+' ms',null);badge.dataset.tone=delay>=200?'warning':'good';detail.append(badge);
-    }else detail.append(el('span','—'));
+      const badge=homeBadge(delay+' ms',null);badge.dataset.tone=delay>=200?'warning':'good';bottom.append(badge);
+    }
   }
-  tile.append(detail);
+  tile.append(bottom);
   tile.onclick=()=>{
     inspectedApp=row.app;setRouteFilter('all',true);page('manage');rows(row.app);
     $('routeEvidence')?.scrollIntoView({block:'nearest'});
@@ -4217,19 +4085,13 @@ function showHomeApps(){
   const apps=state?.apps||[];
   $('homeRouteAlert').hidden=snapshotStale||!apps.some(row=>row.valid&&row.status==='不一致');
   if($('home').hidden)return;
+  $('homeAddApp').hidden=Boolean(snapshotStale);
   if(!apps.length){
     root.replaceChildren(el('p',snapshotStale?'无法读取应用分流':state?'还没有跟踪应用':'正在读取应用分流…','home-empty'));
     return;
   }
-  const resources=resourceMetaMap(),profileById=new Map(profiles.items.map(item=>[item.id,item]));
-  const tiles=apps.slice(0,4).map(row=>homeTile(row,resources,profileById.get(row.app)));
-  if(tiles.length<4&&!snapshotStale){
-    const addTile=el('button',undefined,'home-tile-add'+(tiles.length%2===0?' is-wide':''));
-    addTile.type='button';
-    addTile.append(icon('M12 5v14M5 12h14','home-symbol'),el('span','添加应用分流'));
-    addTile.onclick=()=>{page('manage');$('routeAdd').click()};
-    tiles.push(addTile);
-  }
+  const resources=resourceMetaMap();
+  const tiles=apps.slice(0,4).map(row=>homeTile(row,resources));
   root.replaceChildren(...tiles);
   if(focus)[...root.children].find(tile=>tile.dataset.homeApp===focus)?.focus({preventScroll:true});
 }
@@ -4366,24 +4228,14 @@ function leaveHome(){
   systemProxyRequest=null;systemProxyReadAt=0;
 }
 $('homeManage').onclick=()=>page('manage');
+$('homeAddApp').onclick=()=>{page('manage');$('routeAdd').click()};
 $('homeStartEmbedded').onclick=()=>run(async()=>{
   const next=await api('embedded-connect',{preferService:true,confirm:true});
   mode='工作';drafts=Object.create(null);showMode();inspectedApp=null;stopWatch();profiles.mock=false;
   render(next);
   try{showProfiles(await api('tracked-apps'))}catch{}
-  showToast('内置 Mihomo 内核已启动（'+(next.embedded?.runner==='service'?'服务模式':'用户模式')+'）');
+  showToast('内置代理内核已启动（'+(next.embedded?.runner==='service'?'服务模式':'用户模式')+'）');
 },false);
-$('homeStartDirect').onclick=()=>run(async()=>{
-  const next=await api('direct-connect',{confirm:true});
-  mode='工作';drafts=Object.create(null);showMode();inspectedApp=null;stopWatch();profiles.mock=false;
-  render(next);
-  try{renderDirectServers(await api('direct-servers'))}catch{}
-  showToast('本机转发服务已启动');
-},false);
-$('homeDirectServers').onclick=()=>openProxySources('manual','管理上游代理服务器');
-$('homeDirectBypass').onclick=()=>page('inspection','rules');
-$('homeDirectStop').onclick=()=>$('directToDemo').click();
-$('homeDirectSettingsLink').onclick=()=>{page('settings');setSettingsMode('direct')};
 $('homeConnections').onclick=()=>openConnections();
 $('homeTun').onclick=()=>{
   if(snapshotStale||homeUsesForwarder()){showTunInfo();return}
@@ -4485,12 +4337,6 @@ $('homeSystemProxy').onclick=()=>{
     }finally{refreshHomeSystem(true)}
     return $('homeSystemProxy');
   },false);
-};
-$('homeWatch').onclick=()=>{
-  if(snapshotStale){run(refreshAll,false);return}
-  if(watching){stopWatch('已停止观察');return}
-  startWatch(state?.apps.filter(valid).map(row=>row.app)||[],Date.now());
-  watchTick();
 };
 for(const button of homeModeButtons)button.onclick=()=>{
   const next=button.dataset.proxyMode,expected=homeKernelMode();
@@ -4609,8 +4455,6 @@ function markStale(){
 function showWatchStatus(text){
   $('watchText').textContent=text;
   $('watchText').hidden=!text;
-  $('homeWatchStatus').hidden=!text;
-  $('homeWatchStatus').textContent=text;
 }
 function stopWatch(text=''){
   const was=Boolean(watching);
@@ -4865,18 +4709,11 @@ $('directServerForm').onsubmit=e=>{
 let settingsMode='embedded', buildInfo=null, buildRequest=null, settingsNativeReady=false;
 let updateState={phase:'idle',info:null,percent:0,message:''};
 const isMihomoActive=()=>Boolean(state&&!state.mock&&!isDirectMode());
-function setSettingsMode(mode){
-  settingsMode=mode==='direct'?'direct':'embedded';
-  const embedded=settingsMode==='embedded', direct=settingsMode==='direct';
-  $('embeddedSettings').hidden=!embedded;
-  $('directSettings').hidden=!direct;
-  $('settingsServerRow').hidden=false;
-  $('settingsLogsRow').hidden=!embedded;
-  $('settingsCacheRow').hidden=direct;
+function setSettingsMode(){
+  settingsMode='embedded';
+  $('embeddedSettings').hidden=false;
+  $('settingsDiagRow').hidden=false;
   $('settingsUpdateRow').hidden=false;
-  for(const button of document.querySelectorAll('[data-settings-mode]')){
-    button.setAttribute('aria-pressed',String(button.dataset.settingsMode===settingsMode));
-  }
   showSettingsState();
 }
 function badgeSettings(id,text,live=false,error=false){
@@ -4890,7 +4727,7 @@ function updateSettingsButtons(){
   const svcInstalled=Boolean(emb?.service?.installed||svcRunning);
   $('settingsImport').disabled=busy;
   $('settingsExport').disabled=busy||!hasExportable;
-  $('settingsExport').title=hasExportable?'导出应用分流方案、手动服务器与已保存情景（不含密钥与密码）':'当前没有可导出的配置内容';
+  $('settingsExport').title=hasExportable?'导出应用分流方案与配置（不含密钥）':'当前没有可导出的配置内容';
   $('settingsFlush').disabled=busy||!isMihomoActive()||snapshotStale;
   $('embeddedStart').disabled=busy||!emb?.available;
   $('embeddedStop').disabled=busy||!isEmbeddedActive();
@@ -4902,96 +4739,35 @@ function updateSettingsButtons(){
     $(id).title=desktopBridge()?'':'仅 macOS 桌面应用支持';
   }
   renderUpdateState();
-  document.querySelectorAll('#settingsListeners [data-listener-launch]').forEach(b=>{b.disabled=busy||snapshotStale});
 }
 function showSettingsState(){
-  const direct=isDirectMode(),embedded=isEmbeddedActive(),fresh=Boolean(state&&!snapshotStale);
-  const listeners=direct?Object.entries(state.direct?.listeners||{}):[];
+  const embedded=isEmbeddedActive(),fresh=Boolean(state&&!snapshotStale);
   const port=state?.kernel?.mixedPort;
   const emb=state?.embedded||null;
   const svc=emb?.service||{};
   const svcRunning=Boolean(svc.running), svcOutdated=Boolean(svc.outdated), svcInstalled=Boolean(svc.installed||svcRunning);
   const embPort=embedded?(port||emb?.mixedPort||17890):(emb?.mixedPort||17890);
   badgeSettings('embeddedSettingsStatus',
-    !emb?'正在读取':!emb.available?'未内置内核二进制':
-    embedded?(fresh?(emb.runner==='service'?'服务模式 · 端口 '+embPort:'运行中 · 端口 '+embPort):'内核状态待确认'):
+    !emb?'正在读取':!emb.available?'未内置内核':
+    embedded?(fresh?'运行中':'状态待确认'):
     emb.bootError?'启动失败':'未运行',
     embedded&&fresh,(embedded&&!fresh)||Boolean(emb?.bootError&&!embedded));
-  $('embeddedStartLabel').textContent=embedded?'重启内核':'启动内置内核';
+  $('embeddedSummaryDesc').textContent=embedded
+    ?('端口 '+embPort+' · '+(emb?.runner==='service'?'服务模式运行中':'用户模式运行中'))
+    :('端口 '+embPort+' · 未运行');
+  $('embeddedStartLabel').textContent=embedded?'重启':'启动';
   $('embeddedStop').hidden=!embedded;
-  $('embeddedPortVal').textContent=String(embPort);
-  $('embeddedRunnerVal').textContent=embedded?(emb?.runner==='service'?'系统服务 (root · 免密 TUN)':'用户进程 (无需密码)'):'未运行';
-  $('embeddedSubCountVal').textContent=String(emb?.subscriptionCount??embeddedSubscriptions.length);
-  $('embeddedRuleCountVal').textContent=String(emb?.customRuleCount??0);
   const bootErr=$('embeddedBootError');
   bootErr.hidden=!(emb?.bootError&&!embedded);
   bootErr.textContent=emb?.bootError||'';
   badgeSettings('embeddedServiceStatus',
-    svcRunning?(svcOutdated?'需更新服务（修复 TUN）':'运行中 · 免密 TUN'):svcInstalled?'已安装（未响应）':'未安装',
+    svcRunning?(svcOutdated?'需更新':'已安装'):svcInstalled?'未响应':'未安装',
     svcRunning&&!svcOutdated,(svcInstalled&&!svcRunning)||svcOutdated);
-  $('embeddedInstallService').textContent=svcOutdated?'立即更新服务':svcRunning?'重装 / 更新服务':'安装服务模式';
+  $('embeddedServiceDesc').textContent=svcRunning
+    ?(svcOutdated?'检测到旧版服务，建议更新以保持免密 TUN':'已安装，开关虚拟网卡无需输入密码')
+    :'安装后开关虚拟网卡无需输入密码';
+  $('embeddedInstallService').textContent=svcOutdated?'更新服务':svcRunning?'更新服务':'安装服务';
   $('embeddedUninstallService').hidden=!svcInstalled;
-  badgeSettings('directSettingsStatus',direct?(fresh?'运行中 · '+listeners.length+' 端口':'转发状态待确认'):'未运行',direct&&fresh,direct&&!fresh);
-  for(const button of document.querySelectorAll('[data-settings-mode]')){
-    const m=button.dataset.settingsMode;
-    const current=m==='embedded'?embedded:direct;
-    button.querySelector('.settings-mode-live').hidden=!current||!fresh;
-  }
-  $('enableDirect').hidden=direct;
-  $('directToDemo').hidden=!direct;
-  if($('settings').hidden||settingsMode!=='direct')return;
-  const root=$('settingsListeners');
-  const items=listeners.filter(([,listener])=>Number.isInteger(listener.port)&&listener.port>0&&listener.port<=65535);
-  const signature=JSON.stringify([direct,snapshotStale,items.map(([id,listener])=>[id,labelOf(id),listener.port,Boolean(listener.canLaunch),listener.shellCommand||''])]);
-  if(root.dataset.signature===signature)return;
-  root.dataset.signature=signature;
-  const rows=items.map(([id,listener])=>{
-    const row=el('article',undefined,'settings-listener'),head=el('div',undefined,'listener-label');
-    const label=labelOf(id),address='127.0.0.1:'+listener.port;
-    const iconRow=state.apps.find(app=>app.app===id)||{app:id,label};
-    head.append(el('strong',label),el('small',address));
-    const acts=el('div',undefined,'listener-actions');
-    const copy=el('button',undefined,'settings-button');
-    copy.setAttribute('aria-label','复制 '+label+' 的转发地址');copy.type='button';copy.disabled=snapshotStale;
-    copy.append(icon('M4 8h11v12H4zm5-4h11v12h-5','home-symbol'),el('span','复制'));
-    copy.onclick=async()=>{
-      try{await navigator.clipboard.writeText(address);message('已复制 '+label+' 的转发地址。')}
-      catch{
-        const input=el('input');input.readOnly=true;input.value=address;input.setAttribute('aria-label','转发地址');
-        showSettingsInfo(label+' 的转发地址',input);input.focus();input.select();
-      }
-    };
-    acts.append(copy);
-    if(listener.shellCommand){
-      const cmdBtn=el('button',undefined,'settings-button');
-      cmdBtn.type='button';cmdBtn.disabled=snapshotStale;
-      cmdBtn.setAttribute('aria-label','复制 '+label+' 的终端代理命令');cmdBtn.title='复制终端代理命令';
-      cmdBtn.append(icon('m5 7 5 5-5 5m8 0h6','home-symbol'));
-      cmdBtn.onclick=async()=>{
-        try{await navigator.clipboard.writeText(listener.shellCommand);message('已复制 '+label+' 的终端代理命令。')}
-        catch{
-          const ta=el('textarea');ta.readOnly=true;ta.rows=3;ta.value=listener.shellCommand;ta.setAttribute('aria-label','终端代理命令');
-          showSettingsInfo(label+' 的终端代理命令',ta);ta.focus();ta.select();
-        }
-      };
-      acts.append(cmdBtn);
-    }
-    if(listener.canLaunch){
-      const launch=el('button',undefined,'settings-button');
-      launch.type='button';launch.dataset.listenerLaunch='1';launch.disabled=snapshotStale||busy;
-      launch.setAttribute('aria-label','带代理启动 '+label);launch.title='带本地代理启动 '+label;
-      launch.append(icon('M6 4l14 8-14 8V4z','home-symbol'));
-      launch.onclick=()=>ask('带代理启动「'+label+'」？',
-        '将注入本地端口 '+address+' 的代理环境变量并拉起应用（不含上游账号密码）。若该应用已在运行，可能需要先退出旧实例。',
-        '立即启动',async()=>{
-          const res=await api('launch-app',{app:id,confirm:true});
-          message('已尝试带代理启动「'+res.launched+'」（端口 '+res.port+'）。');
-        });
-      acts.append(launch);
-    }
-    row.append(routeLargeIcon(iconRow),head,acts);return row;
-  });
-  root.replaceChildren(...(rows.length?rows:[el('p',direct?'暂无应用转发端口。请先添加需要分流的应用。':'启动后会列出各应用的本机回环地址和端口。')]));
 }
 function showSettingsInfo(title,body,wide=false){
   ask(title,body,'关闭',null,0,wide);
@@ -5185,7 +4961,6 @@ $('settingsUpdateAction').onclick=()=>{
   if(updateState.info?.hasUpdate)confirmInstallUpdate();
   else checkForUpdates();
 };
-$('settingsServerManager').onclick=()=>openProxySources('manual','管理上游代理服务器');
 $('settingsFlush').onclick=()=>{
   const body=el('div',undefined,'form'), choices=[['dns','DNS 解析缓存'],['fakeip','FakeIP 映射缓存']].map(([kind,text])=>{
     const label=el('label',undefined,'inline-check'),toggle=el('input');
@@ -5275,27 +5050,6 @@ $('embeddedUninstallService').onclick=()=>ask(
     setSettingsMode('embedded');
     message('系统守护服务已彻底卸载。');
   });
-$('enableDirect').onclick=()=>ask('启动本机转发？',
-  '将为已跟踪的应用启动独立回环转发端口。可以在首页或设置页复制应用端口，或一键带代理启动应用。',
-  '确认启动',async()=>{
-    const next=await api('direct-connect',{confirm:true});
-    mode='工作';drafts=Object.create(null);showMode();inspectedApp=null;stopWatch();profiles.mock=false;
-    render(next);setSettingsMode('direct');
-    try{renderDirectServers(await api('direct-servers'))}catch{}
-    showToast('本机转发服务已启动');
-  });
-$('directToDemo').onclick=()=>confirmStopSettings('停止本机转发？',
-  '将关闭当前回环端口和使用这些端口的连接，进入未运行状态。','确认停止','direct','本机转发已停止。');
-function confirmStopSettings(title,detail,action,after,notice){
-  const source=state?.trafficSource;
-  ask(title,detail,action,async()=>{
-    const next=await api('demo',{source,confirm:true});
-    mode='工作';drafts=Object.create(null);showMode();inspectedApp=null;stopWatch();profiles.mock=true;
-    render(next);setSettingsMode(after);
-    if(after==='direct'){try{renderDirectServers(await api('direct-servers'))}catch{}}
-    message(notice);
-  });
-}
 
 function refreshCurrentView(){
   if(!$('inspection').hidden){refreshInspection();return}

@@ -113,9 +113,9 @@ def exercise(process, args, sync_playwright, expect):
         page.locator("#toastActions").get_by_role("button", name="撤回").click()
         check(codex, "A", "—", "未验证")
 
-        # Batch preset switching, failure recovery, undo & save draft
-        page.locator("#routePresetButton").click()
-        page.get_by_role("button", name="协作").click()
+        # Batch preset switching (triggered via desktop menu bridge), failure recovery, undo & save draft
+        page.evaluate("window.__panelDesktop.selectScene('协作')")
+        expect(page.locator("#routePresets")).to_be_visible()
         page.get_by_label("Codex 目标策略").select_option("C")
         page.get_by_label("Antigravity 目标策略").select_option("A")
         page.locator("#preview").click()
@@ -161,15 +161,9 @@ def exercise(process, args, sync_playwright, expect):
         page.locator("#cancel").click()
         page.unroute("**/api/preview", expired_preview)
 
-        # Proxy connections page: nodes, filter chips, add-proxy dialog, active connections & unified rules tab
+        # Proxy connections page: nodes, add-proxy dialog, active connections & unified rules tab
         page.locator('[data-page="resources"]').click()
         expect(page.locator("#resourceRows .node-card")).to_have_count(3)
-        page.locator("#filterUdp").click()
-        expect(page.locator("#filterUdp")).to_have_attribute("aria-pressed", "true")
-        page.locator("#filterUdp").click()
-        page.locator("#nodesList").click()
-        expect(page.locator("#resourceRows")).to_have_attribute("data-layout", "list")
-        page.locator("#nodesGrid").click()
         page.locator("#proxyAdd").click()
         expect(page.locator("#proxySourcesDialog")).to_be_visible()
         expect(page.locator("#proxySubscriptionURL")).to_be_focused()
@@ -181,10 +175,11 @@ def exercise(process, args, sync_playwright, expect):
         expect(page.locator("#inlineCustomRulesCard")).to_be_visible()
         expect(page.locator("#ruleRows tr")).not_to_have_count(0)
 
-        # Settings page: simplified controls, updater entry, full backup, and direct forwarder adaptive Home
+        # Settings page: simplified 1-screen controls, updater entry, and full backup
         page.locator('[data-page="settings"]').click()
         expect(page.locator("#embeddedAdvancedFold")).to_have_count(0)
         expect(page.locator("#settingsKeep")).to_have_count(0)
+        expect(page.locator("#settingsModeTabs")).to_have_count(0)
         expect(page.locator("#settingsUpdateRow")).to_be_visible()
         expect(page.locator("#settingsUpdateAction")).to_be_visible()
         with page.expect_download() as full_dl:
@@ -194,21 +189,6 @@ def exercise(process, args, sync_playwright, expect):
         expect(page.get_by_role("dialog")).to_contain_text("导入完整配置备份")
         page.locator("#accept").click()
         expect(page.locator("#toastBar")).to_contain_text("跳过重复")
-        page.locator('[data-settings-mode="direct"]').click()
-        page.locator("#enableDirect").click()
-        page.locator("#accept").click()
-        expect(page.locator("#directSettingsStatus")).to_contain_text("运行中")
-        page.locator('[data-page="home"]').click()
-        expect(page.locator("#homeDirectTop")).to_be_visible()
-        expect(page.locator("#homeKernelTop")).to_be_hidden()
-        page.locator('[data-page="resources"]').click()
-        page.locator("#proxyRulesTab").click()
-        expect(page.locator("#inlineBypassCard")).to_be_visible()
-        page.locator('[data-page="settings"]').click()
-        page.locator('[data-settings-mode="direct"]').click()
-        page.locator("#directToDemo").click()
-        page.locator("#accept").click()
-        expect(page.locator("#directSettingsStatus")).to_have_text("未运行")
 
         page.locator('[data-page="manage"]').click()
         page.set_viewport_size({"width": 420, "height": 800})
