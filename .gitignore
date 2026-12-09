@@ -1,0 +1,36 @@
+# macOS & IDE
+.DS_Store
+.AppleDouble
+.LSOverride
+*.swp
+*.swo
+.vscode/
+.idea/
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+venv/
+
+# Build & Release outputs
+dist/
+build/
+bin/mihomo
+
+# Local runtime state & sensitive user data
+.subscriptions.json
+.direct-proxies.json
+.tracked-apps.json
+.custom-rules.json
+.panel-settings.json
+.service-token
+*.db
+*.sqlite
+*.sqlite3
+*.log
+
+# Tooling scratch
+.impeccable/
+.superpowers/
