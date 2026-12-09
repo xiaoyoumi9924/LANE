@@ -10,10 +10,10 @@
 - **macOS 原生关窗驻留与自动更新器（`macOS/ProxyPanel.swift`、`macOS/AppUpdater.swift`、`macOS/Info.plist`、`build-macos.sh`）**：
   - 默认固化 `applicationShouldTerminateAfterLastWindowClosed` 返回 `false`（关闭主窗口收起到顶部菜单栏，点 Dock 或菜单栏重新唤起，`Cmd+Q` 或「退出代理分配」退出），同步从状态栏菜单移除对应开关；`showMainWindow()` 支持自动还原最小化窗口；`--smoke-directory` 收尾改为 `NSApp.terminate(nil)` 避免挂起。
   - 新增零依赖 `macOS/AppUpdater.swift` 并通过 `WKScriptMessageHandlerWithReply` 通道 `updater` 接入：请求 GitHub Releases API（`Info.plist` 新增 `LANEUpdateRepository = xiaoyoumi9924/LANE`），语义化比对版本、限制 HTTPS GitHub 域名（含重定向校验）、流式下载并回传进度、支持 `SHA256SUMS.txt` 校验、`ditto` 解压、核验 `CFBundleIdentifier` 与 `codesign --verify --strict --deep`，通过独立 `/bin/sh` 原子备份替换与失败回滚脚本完成重启更新。
-  - `build-macos.sh` 加入 `macOS/AppUpdater.swift` 编译并新增 `--release` 选项同步打包 `dist/代理分配.zip` 与 `dist/SHA256SUMS.txt`；新增 `.gitignore` 严格排除本地运行态、凭据与构建产物。
-- **验证状态（全套静态检查通过）**：
+  - `build-macos.sh` 加入 `macOS/AppUpdater.swift` 编译并新增 `--release` 选项同步打包 `dist/LANE-macOS.zip` 与 `dist/SHA256SUMS.txt`（避免 GitHub Releases 将中文文件名重命名为 `default.zip`）；新增 `.gitignore` 严格排除本地运行态、凭据与构建产物。
+- **验证状态（静态检查、打包签验与首发仓库建仓通过）**：
   - `xcrun swiftc -typecheck`（含 `ProxyPanel.swift`、`SystemProxy.swift`、`ServiceManager.swift`、`AppUpdater.swift` 及 `ProxyPanelService.swift`）、`plutil -lint macOS/Info.plist`、`bash -n build-macos.sh`、`node --check`（内嵌 JS）、HTML ID 与 `$()` 引用完整性校验、`py_compile` 全部通过。
-  - 按 `AGENTS.md` 暂停测试与构建约定，尚未执行 `build-macos.sh`、`unittest` 或推送远端；待确认构建及刷新 `gh auth refresh -h github.com` 后即可建仓发布首个 Release。
+  - `bash build-macos.sh --release` 成功构建并严格验签 `dist/代理分配.app`、打包 `dist/LANE-macOS.zip` 并生成 `dist/SHA256SUMS.txt`；已创建公开仓库 `https://github.com/xiaoyoumi9924/LANE` 并发布 `v3.1.0` Release。
 
 ## macOS App 3.1.0（前端架构整理、双引擎自适应与回归验收，2026-12-09）
 

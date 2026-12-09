@@ -67,9 +67,10 @@ if [[ -x "$lsreg" ]]; then
     "$lsreg" -f "$destination" >/dev/null 2>&1 || true
 fi
 if [[ "${1:-}" == "--release" ]]; then
-    zip_path="$PWD/dist/代理分配.zip"
+    zip_name="LANE-macOS.zip"
+    zip_path="$PWD/dist/$zip_name"
     rm -f "$zip_path" "$PWD/dist/SHA256SUMS.txt"
     /usr/bin/ditto -c -k --sequesterRsrc --keepParent "$destination" "$zip_path"
-    (cd "$PWD/dist" && /usr/bin/shasum -a 256 "代理分配.zip" > "SHA256SUMS.txt")
+    (cd "$PWD/dist" && /usr/bin/shasum -a 256 "$zip_name" > "SHA256SUMS.txt")
 fi
 printf '%s\n' "$destination"
