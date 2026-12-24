@@ -109,8 +109,13 @@ final class ServiceManager {
 
         let token = try generateToken()
         let userTokenURL = dataDirectory.appendingPathComponent(".service-token")
-        try (token + "\n").write(to: userTokenURL, atomically: true, encoding: .utf8)
-        chmod(userTokenURL.path, 0o600)
+        // Do not invalidate the existing service credential if authorization is cancelled.
+        let staged = dataDirectory.appendingPathComponent(".service-token-" + UUID().uuidString)
+        guard fm.createFile(atPath: staged.path, contents: Data((token + "\n").utf8),
+                            attributes: [.posixPermissions: 0o600]) else {
+            throw Failure("无法暂存系统服务授权信息。")
+        }
+        defer { try? fm.removeItem(at: staged) }
 
         let uid = getuid()
         let gid = getgid()
@@ -169,6 +174,9 @@ final class ServiceManager {
         exit 1
         """
         try runAdminScript(script)
+        guard rename(staged.path, userTokenURL.path) == 0 else {
+            throw Failure("未能保存服务授权，请重新安装服务。")
+        }
     }
 
     private func uninstall(dataDirectory: URL) throws {
@@ -177,7 +185,14 @@ final class ServiceManager {
         set -e
         /bin/launchctl bootout system/\(serviceLabel) >/dev/null 2>&1 || true
         /bin/rm -f \(shellQuote(plistPath)) \(shellQuote(serviceSocket)) \(shellQuote(mihomoSocket))
-        /bin/rm -rf \(shellQuote(serviceRoot))
+        if [ -f \(shellQuote(serviceRoot + "/proxy-backup.json")) ]; then
+          /bin/rm -rf \(shellQuote(serviceRoot + "/runtime"))
+          for name in ProxyPanelService mihomo token policy.json service.log proxy-receipts-v3.plist; do
+            /bin/rm -f \(shellQuote(serviceRoot))/"$name"
+          done
+        else
+          /bin/rm -rf \(shellQuote(serviceRoot))
+        fi
         """
         try runAdminScript(script)
         try? FileManager.default.removeItem(at: dataDirectory.appendingPathComponent(".service-token"))

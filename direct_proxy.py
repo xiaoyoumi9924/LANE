@@ -955,8 +955,10 @@ class DirectAdapter:
             if spec.get("system"):
                 continue
             current = self._selections.get(app)
-            if current not in options:
+            if current is None:
                 self._selections[app] = default_choice
+            elif current not in options:
+                self._selections[app] = "REJECT"
 
     def _start_listeners_locked(self):
         rules = []
@@ -1068,10 +1070,10 @@ class DirectAdapter:
     def _route_decision(self, app, group, inbound_name, target_host):
         with self._lock:
             current_group = self._groups.get(app, group)
-            choice = self._selections.get(app, "DIRECT")
-            if choice == "REJECT":
+            choice = self._selections.get(app, "REJECT")
+            if choice == "REJECT" or (choice != "DIRECT" and choice not in self._servers):
                 return ("REJECT", None, "", "REJECT", "InName", inbound_name, current_group)
-            if choice == "DIRECT" or choice not in self._servers:
+            if choice == "DIRECT":
                 return ("DIRECT", None, "", "DIRECT", "InName", inbound_name, current_group)
             server = copy.deepcopy(self._servers[choice])
         # Match bypass rules and read credentials outside self._lock so Keychain I/O never stalls other apps.

@@ -29,7 +29,7 @@ _ICON_CACHE = {}
 
 
 def _safe_process_path(path):
-    return isinstance(path, str) and bool(path) and "," not in path and path.isprintable()
+    return isinstance(path, str) and bool(path) and path == path.strip() and "," not in path and path.isprintable()
 
 
 def listener_name(app_id):
@@ -43,6 +43,74 @@ def listener_name(app_id):
     digest = hashlib.sha256(app_id.encode("utf-8")).hexdigest()[:6]
     head = slug[:27] if slug else "app"
     return f"panel-{head}-{digest}"
+
+
+LAN_DIRECT_RULES = [
+    "IP-CIDR,127.0.0.0/8,DIRECT,no-resolve",
+    "IP-CIDR,10.0.0.0/8,DIRECT,no-resolve",
+    "IP-CIDR,172.16.0.0/12,DIRECT,no-resolve",
+    "IP-CIDR,192.168.0.0/16,DIRECT,no-resolve",
+    "IP-CIDR,169.254.0.0/16,DIRECT,no-resolve",
+    "IP-CIDR6,::1/128,DIRECT,no-resolve",
+    "IP-CIDR6,fc00::/7,DIRECT,no-resolve",
+    "IP-CIDR6,fe80::/10,DIRECT,no-resolve",
+]
+
+
+def uses_legacy_name(app, spec):
+    return bool(spec.get("legacy") or (app in DEFAULT_APPS and not spec.get("paths") and not spec.get("bundle")))
+
+
+def exception_paths(app, profiles):
+    """A process name alone cannot distinguish two copies of the same app."""
+    if not isinstance(app, str) or not ID_REG.fullmatch(app) or app == SYSTEM_ID:
+        raise ValueError("域名例外必须指定单个已跟踪应用。")
+    spec = profiles.get(app) or {}
+    paths = spec.get("paths")
+    if spec.get("system") or spec.get("missing") or not paths:
+        raise ValueError("应用缺失或没有精确进程路径。请先补全路径，或停用、删除该应用的域名例外。")
+    others = {p.casefold() for key, other in profiles.items() if key != app
+              for p in other.get("paths") or [] if isinstance(p, str)}
+    if any(not _safe_process_path(p) or not Path(p).is_absolute() or ".." in Path(p).parts
+           or p.casefold() in others for p in paths):
+        raise ValueError("应用进程路径无效或与其他应用重复，无法限定域名例外。")
+    return paths
+
+
+def exception_entry(rule):
+    kind, value, policy = rule.get("type"), rule.get("payload"), rule.get("policy")
+    if (kind not in ("DOMAIN", "DOMAIN-SUFFIX", "DOMAIN-KEYWORD")
+            or policy not in ("DIRECT", "REJECT") or not isinstance(value, str)
+            or not 1 <= len(value) <= 253 or not re.fullmatch(r"[A-Za-z0-9_.-]+", value)
+            or not value.strip(".") or (kind != "DOMAIN-KEYWORD" and
+                                        any(not 1 <= len(label) <= 63 for label in value.split(".")))):
+        raise ValueError("应用例外仅支持域名、后缀或关键字（国际域名请用 Punycode），动作仅限直连或拦截。")
+    return f"{kind},{value},{policy}"
+
+
+def process_rules(app, spec, group, paths, lan_direct, sub_rules, exceptions=()):
+    """Do not share path exceptions with the legacy process-name fallback."""
+    conditions = [("PROCESS-PATH", path) for path in paths]
+    if uses_legacy_name(app, spec):
+        conditions.append(("PROCESS-NAME", app))
+    rules = []
+    entries = [exception_entry(rule) for rule in exceptions if rule.get("enabled", True)]
+    for kind, value in conditions:
+        if not _safe_process_path(value):
+            raise ValueError("应用路径或名称无法安全写入 Mihomo 精确进程规则。")
+        scoped = entries if kind == "PROCESS-PATH" else []
+        if lan_direct or scoped:
+            sub_name = ("domains-" if scoped else "sub-") + listener_name(app)
+            condition = f"{kind},{value}"
+            if "(" in value or ")" in value:
+                # The logic parser counts even escaped parentheses. Hex escapes
+                # keep them (and every other regex metacharacter) literal.
+                literal = re.sub(r"[\\.^$|?*+(){}\[\]]", lambda m: rf"\x{ord(m[0]):02x}", value)
+                condition = rf"{kind}-REGEX,\A{literal}\z"
+            rules.append(f"SUB-RULE,({condition}),{sub_name}")
+            sub_rules.setdefault(sub_name, [*scoped, *(LAN_DIRECT_RULES if lan_direct else ()), "MATCH,PASS"])
+        rules.append(f"{kind},{value},{group}")
+    return rules
 
 
 def _versioned_wildcard(path):
@@ -76,15 +144,17 @@ def _plist(bundle):
     return data
 
 
-def _executable(bundle, data, root):
+def _executable(bundle, data, root, unsafe_helpers=None):
     name = data.get("CFBundleExecutable")
-    if (not isinstance(name, str) or name in (".", "..") or "/" in name
-            or "," in name or not name.isprintable()):
+    if not isinstance(name, str) or not name or name in (".", "..") or "/" in name or "\x00" in name:
         return None
     path = (bundle / "Contents" / "MacOS" / name).resolve()
     resolved = str(path)
-    if (not _safe_process_path(resolved) or not path.is_relative_to(root / "Contents")
-            or not path.is_file() or not os.access(path, os.X_OK)):
+    if not path.is_relative_to(root / "Contents") or not path.is_file() or not os.access(path, os.X_OK):
+        return None
+    if not _safe_process_path(resolved):
+        if unsafe_helpers is not None:
+            unsafe_helpers.append(resolved)
         return None
     return resolved
 
@@ -108,6 +178,7 @@ def inspect_bundle(path, helpers=False):
                   if isinstance(x, str) and x.strip() and x.strip().isprintable()), bundle.stem)
     app_id = "mac:" + hashlib.sha256((key + "|" + str(bundle)).encode("utf-8")).hexdigest()[:24]
     paths = [main]
+    unsafe_helpers = []
     if helpers:
         from collections import deque
         roots = deque(bundle / "Contents" / item for item in ("Helpers", "XPCServices", "PlugIns", "Frameworks", "Library"))
@@ -129,7 +200,7 @@ def inspect_bundle(path, helpers=False):
                             continue
                         if child.suffix.casefold() in (".app", ".xpc", ".appex"):
                             try:
-                                executable = _executable(child, _plist(child), bundle)
+                                executable = _executable(child, _plist(child), bundle, unsafe_helpers)
                                 if executable:
                                     paths.append(executable)
                             except (OSError, ValueError, TypeError, plistlib.InvalidFileException):
@@ -140,7 +211,7 @@ def inspect_bundle(path, helpers=False):
             except (OSError, ValueError):
                 continue
     return {"id": app_id, "label": label[:120], "bundle": str(bundle), "bundleId": key,
-            "paths": list(dict.fromkeys(paths))}
+            "paths": list(dict.fromkeys(paths)), **({"unsafeHelpers": unsafe_helpers} if unsafe_helpers else {})}
 
 
 def inspect_executable(path):
@@ -209,7 +280,7 @@ def bundle_icon_png(bundle_path):
                 if icns and icns.is_relative_to(resources_dir) and icns.is_file():
                     with tempfile.TemporaryDirectory() as tmpdir:
                         out = Path(tmpdir) / "icon.png"
-                        subprocess.run(["/usr/bin/sips", "-s", "format", "png", "-Z", "64", str(icns), "--out", str(out)],
+                        subprocess.run(["/usr/bin/sips", "-s", "format", "png", "-Z", "128", str(icns), "--out", str(out)],
                                        capture_output=True, check=True, timeout=2)
                         if out.is_file() and out.stat().st_size <= 65536:
                             png = out.read_bytes()
@@ -330,7 +401,7 @@ def rule_plan(apps, groups, nodes, options=None):
             continue
         group = clean_group(group)
         paths = item.get("paths", [])
-        if not item.get("system") and not paths:
+        if not item.get("system") and not paths and not uses_legacy_name(app, item):
             skipped.append(item["label"])
             continue
         if not item.get("system") and (not isinstance(paths, list)
@@ -344,29 +415,7 @@ def rule_plan(apps, groups, nodes, options=None):
             fallback = "MATCH," + group
         else:
             iname = listener_name(app)
-            if lan_direct:
-                sub_name = "sub-" + iname
-                has_sub = False
-                for path in paths:
-                    # Mihomo SUB-RULE condition syntax splits on parentheses; skip SUB-RULE if path contains '(' or ')'.
-                    if "(" not in path and ")" not in path:
-                        rules.append(f"SUB-RULE,(PROCESS-PATH,{path}),{sub_name}")
-                        has_sub = True
-                    rules.append(f"PROCESS-PATH,{path},{group}")
-                if has_sub:
-                    sub_rules_map[sub_name] = [
-                        "IP-CIDR,127.0.0.0/8,DIRECT,no-resolve",
-                        "IP-CIDR,10.0.0.0/8,DIRECT,no-resolve",
-                        "IP-CIDR,172.16.0.0/12,DIRECT,no-resolve",
-                        "IP-CIDR,192.168.0.0/16,DIRECT,no-resolve",
-                        "IP-CIDR,169.254.0.0/16,DIRECT,no-resolve",
-                        "IP-CIDR6,::1/128,DIRECT,no-resolve",
-                        "IP-CIDR6,fc00::/7,DIRECT,no-resolve",
-                        "IP-CIDR6,fe80::/10,DIRECT,no-resolve",
-                        "MATCH,PASS",
-                    ]
-            else:
-                rules.extend("PROCESS-PATH," + path + "," + group for path in paths)
+            rules.extend(process_rules(app, item, group, paths, lan_direct, sub_rules_map))
             for path in paths:
                 wc = _versioned_wildcard(path)
                 if wc:

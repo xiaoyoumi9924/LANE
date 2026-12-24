@@ -5,6 +5,7 @@ import json
 import os
 import plistlib
 import queue
+import random
 import secrets
 import shutil
 import socket
@@ -13,7 +14,9 @@ import sys
 import tempfile
 import threading
 import unittest
-from unittest.mock import patch
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+from unittest.mock import Mock, call, patch
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
@@ -24,6 +27,22 @@ from credentials import MemoryCredentialStore
 from desktop_apps import DEFAULT_APPS, SYSTEM_ID, discover, inspect_bundle, listener_name, rule_plan
 from direct_proxy import DirectAdapter, clean_server, matches_bypass
 from server import LocalPanel
+
+
+def setUpModule():
+    # All integration fixtures use transient loopback listeners or temporary Unix sockets.
+    resolve = socket.getaddrinfo
+
+    def loopback_only(host, *args, **kwargs):
+        if host not in ("127.0.0.1", "::1", "localhost"):
+            raise AssertionError("单元测试禁止访问外网")
+        return resolve(host, *args, **kwargs)
+
+    for override in (patch("socket.getaddrinfo", loopback_only),
+                     patch("server.default_credential_store", MemoryCredentialStore),
+                     patch("mihomo_runtime.find_bundled_mihomo", return_value=None)):
+        override.start()
+        unittest.addModuleCleanup(override.stop)
 
 
 def rows(state):
@@ -41,6 +60,53 @@ class PanelTests(unittest.TestCase):
 
     def switch(self, choices):
         return self.panel.apply(self.panel.preview(choices)["token"])
+
+    def test_repeated_switch_rollback_undo_and_parallel_readback(self):
+        """Repeat a reproducible sequence against fresh, isolated demo sessions."""
+        rng = random.Random(20261216)
+        statuses = {"match": "一致", "mismatch": "不一致", "old": "未验证", "missing": "未验证"}
+
+        def selections(panel):
+            return {app: row["selected"] for app, row in rows(panel.state()).items()}
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            for session in range(20):
+                adapter = MockAdapter()
+                panel = Panel(adapter, mock=True)
+                for step in range(50):
+                    with self.subTest(session=session, step=step):
+                        before = selections(panel)
+                        target = {app: rng.choice([n for n in "ABC" if n != old])
+                                  for app, old in before.items()}
+                        plan = panel.preview(target)
+                        self.assertEqual(selections(panel), before)
+                        if step % 5 == 0:
+                            adapter.fail_next("Antigravity")
+                            with self.assertRaisesRegex(ValueError, "切换失败，未提交"):
+                                panel.apply(plan["token"])
+                            self.assertEqual(selections(panel), before)
+                            continue
+                        changed = panel.apply(plan["token"])
+                        self.assertEqual(selections(panel), target)
+                        sample = rng.choice(list(statuses))
+                        adapter.scenario(sample, "Codex")
+                        self.assertEqual(rows(panel.state())["Codex"]["status"], statuses[sample])
+                        if step % 2:
+                            panel.undo(expected=changed["undoChanges"])
+                            self.assertEqual(selections(panel), before)
+
+                expected = selections(panel)
+                futures = [pool.submit(selections, panel) for _ in range(40)]
+                for future in futures:
+                    self.assertEqual(future.result(), expected)
+
+    def test_same_name_provider_evidence_is_not_verification(self):
+        self.adapter.proxies["A"]["provider-sources"] = ["One", "Two"]
+        self.panel.state()
+        self.adapter.scenario("match", "Codex")
+        row = rows(self.panel.state())["Codex"]
+        self.assertEqual(row["status"], "未验证")
+        self.assertIn("同名", row["evidence"]["note"])
 
     def test_preview_has_no_effect_and_undo_restores_selection(self):
         initial = rows(self.panel.state())
@@ -312,7 +378,7 @@ class FakeController:
                     return
                 target = unquote(self.path)[9:]
                 name = json.loads(self.rfile.read(int(self.headers["Content-Length"])))["name"]
-                if target not in fixture.groups.values() or name not in fixture.proxies[target]["all"]:
+                if (target not in fixture.groups.values() and target != "GLOBAL") or name not in fixture.proxies[target]["all"]:
                     self.reply(400, {})
                     return
                 fixture.proxies[target]["now"] = name
@@ -428,6 +494,60 @@ class DesktopAppsTests(unittest.TestCase):
         binary.chmod(0o700)
         return bundle
 
+    def test_legacy_upgrade_keeps_group_manual_paths_and_only_one_entry(self):
+        from mihomo_config import build_runtime_config
+        bundle = self.bundle(self.root, "Codex.app", "example.codex", "Codex")
+        helper = self.bundle(bundle / "Contents/Frameworks", "Web.app", "example.web", "Web")
+        manual = str(self.root / "extra")
+        with LocalPanel(0) as srv:
+            srv.change_profiles({"action": "add-path", "app": "Codex", "path": manual})
+            cfg = build_runtime_config(srv.profiles, [], [])
+            self.assertIn("PROCESS-NAME,Codex,Codex 专用", cfg["rules"])
+            result = srv.change_profiles({"action": "add", "path": str(bundle)})
+            self.assertEqual(len(result["profiles"]["items"]), 2)
+            spec = srv.profiles["Codex"]
+            self.assertEqual(spec["group"], "Codex 专用")
+            self.assertIn(manual, spec["paths"])
+            self.assertIn(str(helper.resolve() / "Contents/MacOS/Web"), spec["paths"])
+            self.assertNotIn("PROCESS-NAME,Codex,Codex 专用", build_runtime_config(srv.profiles, [], [])["rules"])
+        with LocalPanel(0) as srv:
+            self.assertEqual(srv.profiles["Codex"]["extraPaths"], [manual])
+
+    def test_mock_removal_preserves_other_selections(self):
+        with LocalPanel(0) as srv:
+            plan = srv.panel.preview({"Codex": "C"})
+            srv.panel.apply(plan["token"])
+            srv.adapter.proxies["GLOBAL"]["now"] = "B"
+            state = srv.change_profiles({"action": "remove", "app": "Antigravity"})["state"]
+            self.assertEqual(rows(state)["Codex"]["selected"], "C")
+            self.assertEqual(srv.adapter.proxies["GLOBAL"]["now"], "B")
+
+    def test_icon_available_before_tracking_only_for_known_discovery_ids(self):
+        bundle = self.bundle(self.root, "Notes.app", "example.notes", "Notes")
+        items = discover([self.root])
+        with LocalPanel(0, credential_store=MemoryCredentialStore()) as server, \
+                patch("server.discover", side_effect=[items, []]), \
+                patch("server.bundle_icon_png", side_effect=lambda path: b"png" if path == items[0]["bundle"] else None):
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                def icon(app):
+                    with closing(http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=3)) as conn:
+                        conn.request("GET", "/api/app-icon?app=" + app)
+                        response = conn.getresponse()
+                        return response.status, response.read()
+
+                key = items[0]["id"]
+                self.assertEqual(icon(key)[0], 404)
+                server.action("/api/discover-apps", {})
+                self.assertEqual(icon(key), (200, b"png"))
+                self.assertEqual(icon(str(bundle))[0], 404)
+                server.action("/api/discover-apps", {})
+                self.assertEqual(icon(key)[0], 404)
+            finally:
+                server.shutdown()
+                thread.join(2)
+
     def test_scan_and_track_desktop_bundle_with_helper(self):
         bundle = self.bundle(self.root, "Notes.app", "example.notes", "Notes")
         helper = self.bundle(bundle / "Contents" / "Helpers", "Sync.app", "example.notes.sync", "sync")
@@ -467,7 +587,9 @@ class DesktopAppsTests(unittest.TestCase):
             plan = server.action("/api/rule-plan", {"nodes": ["US", "JP"]})
             self.assertEqual(plan["fallback"], "MATCH,PP-System")
             self.assertEqual(json.loads(plan["proxyGroups"])[0]["proxies"], ["US", "JP"])
-            self.assertEqual(server.panel.state(), before)
+            after = server.panel.state()
+            self.assertGreaterEqual(after.pop("sampleTime"), before.pop("sampleTime"))
+            self.assertEqual(after, before)
             server.adapter.scenario("match", "Codex")
             self.assertEqual(rows(server.panel.state())[SYSTEM_ID]["status"], "未验证")
             server.adapter.scenario("match", SYSTEM_ID)
@@ -548,12 +670,12 @@ class IntegrationTests(unittest.TestCase):
                     thread.join()
 
     def test_launcher_and_consent_gates(self):
-        command = [sys.executable, "-B", "-u", "server.py", "--no-browser", "--port", "0"]
+        command = [sys.executable, "-B", "-u", "server.py", "--demo", "--no-browser", "--port", "0"]
         scratch = tempfile.TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
         source = Path(__file__).resolve().parent
         for name in ("server.py", "storage.py", "core.py", "adapter.py", "desktop_apps.py", "credentials.py",
-                     "direct_proxy.py", "mihomo_config.py", "mihomo_runtime.py",
+                     "direct_proxy.py", "mihomo_config.py", "mihomo_runtime.py", "routing_backup.py",
                      "index.html", "lane-home-icons.png", "lane-dark-icons.png"):
             shutil.copyfile(source / name, Path(scratch.name) / name)
         with subprocess.Popen(command, cwd=scratch.name, stdout=subprocess.PIPE,
@@ -588,6 +710,26 @@ class IntegrationTests(unittest.TestCase):
                 config["confirm"] = True
                 self.assertGreaterEqual(request("POST", "/api/connect", config, {"Origin": "http://example.invalid"})[0], 400)
                 self.assertGreaterEqual(request("GET", "/api/state", extra={"Host": "example.invalid"})[0], 400)
+                self.assertEqual(self.controller.calls, [])
+                status, body = request("POST", "/api/connect", config)
+                self.assertEqual(status, 409)
+                self.assertIn("演示模式", body)
+                self.assertEqual(self.controller.calls, [])
+                # Exercise the separate external-controller path with temporary stores.
+                files = patch.multiple("server", APP_FILE=Path(scratch.name) / "tracked.json",
+                                       SCENE_FILE=Path(scratch.name) / "scenes.sqlite3")
+                files.start()
+                self.addCleanup(files.stop)
+                panel = LocalPanel(0, credential_store=MemoryCredentialStore())
+                self.addCleanup(panel.server_close)
+                thread = threading.Thread(target=panel.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
+                thread.start()
+                self.addCleanup(thread.join)
+                self.addCleanup(panel.shutdown)
+                base = panel.origin
+                url = urlsplit(base)
+                self.assertGreaterEqual(request("POST", "/api/connect", {**config, "confirm": False})[0], 400)
+                self.assertGreaterEqual(request("POST", "/api/connect", config, {"Origin": "http://example.invalid"})[0], 400)
                 self.assertEqual(self.controller.calls, [])
                 status, body = request("POST", "/api/connect", config)
                 self.assertEqual(status, 200, body)
@@ -631,6 +773,8 @@ class V240EnhancementTests(unittest.TestCase):
         old_codex_id = old_codex_conn["id"]
         adapter.scenario("old", "Antigravity")
         old_ag_id = adapter.connections[-1]["id"]
+        self.assertEqual(rows(panel.state())["Codex"]["staleCount"], 0)
+        panel.apply(panel.preview({"Codex": "B"})["token"])
         new_codex_id = "new-codex-conn-1"
         adapter.connections.append({
             **old_codex_conn,
@@ -640,9 +784,11 @@ class V240EnhancementTests(unittest.TestCase):
         state = rows(panel.state())["Codex"]
         self.assertEqual(state["staleCount"], 1)
         self.assertEqual(state["staleConnections"][0]["id"], old_codex_id)
+        def close(items):
+            return panel.close_old_connections("Codex", items, state["staleSource"], state["staleOperation"])
         with self.assertRaisesRegex(ValueError, "没有可关闭"):
-            panel.close_old_connections("Codex", [old_ag_id, new_codex_id])
-        result = panel.close_old_connections("Codex", [old_codex_id, old_ag_id, new_codex_id])
+            close(adapter.connections[1:])
+        result = close(adapter.connections)
         self.assertEqual((result["closed"], result["failed"]), (1, 0))
         remaining = {c["id"] for c in adapter.connections}
         self.assertNotIn(old_codex_id, remaining)
@@ -746,7 +892,7 @@ class V250ClashAlignmentTests(unittest.TestCase):
         old_codex_id = adapter.connections[0]["id"]
         adapter.scenario("old", "Antigravity")
         old_ag_id = adapter.connections[-1]["id"]
-        preview = panel.preview({"Codex": "B"})
+        preview = panel.preview({"Codex": "B"}, close_old=True)
         self.assertEqual(preview["changes"][0]["activeConnections"], 1)
         state = panel.apply(preview["token"], close_old=True)
         remaining = {c["id"] for c in adapter.connections}
@@ -864,6 +1010,38 @@ class V251FunctionalFixTests(unittest.TestCase):
             return resp.status, json.loads(resp.read().decode("utf-8"))
         finally:
             conn.close()
+
+    def test_http_custom_rules_reject_unusable_policy_before_save(self):
+        import storage
+
+        server = self._start_panel_http()
+        server.subscriptions = [{"id": "sub:1", "name": "测试订阅", "url": "https://example.invalid/list"}]
+        body = {"action": "add", "type": "DOMAIN", "payload": "example.org"}
+        for policy in ("订阅节点 01", "测试订阅", "", None, False):
+            with self.subTest(policy=policy):
+                status, reply = self._post(server, "/api/custom-rules", {**body, "policy": policy, "enabled": False})
+                self.assertEqual(status, 400)
+                self.assertIn("策略", reply["error"])
+        self.assertFalse(server.custom_rules)
+        self.assertFalse(storage.custom_rules_file_for(self.root / "tracked.json").exists())
+
+    def test_http_nettest_validation_and_origin(self):
+        server = self._start_panel_http()
+        for path, body in (("/api/nettest/ip", {"channel": 1}),
+                           ("/api/nettest/lookup", {"ip": "999.0.0.1"}),
+                           ("/api/nettest/sites", {"sites": []})):
+            status, result = self._post(server, path, body)
+            self.assertEqual(status, 400)
+            self.assertTrue(result["error"])
+        self.assertEqual(self._post(server, "/api/nettest/ip", {})[0], 200)
+        for headers in ({"Origin": server.origin},
+                        {"Origin": "https://example.invalid", "X-Panel-Request": "1"}):
+            conn = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=2)
+            try:
+                conn.request("POST", "/api/nettest/ip", "{}", {**headers, "Content-Type": "application/json"})
+                self.assertEqual(conn.getresponse().status, 403)
+            finally:
+                conn.close()
 
     def test_http_post_routes_for_group_delay_and_flush_cache(self):
         controller = FakeController()
@@ -1357,7 +1535,7 @@ class DirectForwardTests(unittest.TestCase):
 
         mid = rows(panel.state())["Codex"]
         self.assertEqual(mid["traffic"]["activeCount"], 1)
-        preview = panel.preview({"Codex": "REJECT"})
+        preview = panel.preview({"Codex": "REJECT"}, close_old=True)
         after = rows(panel.apply(preview["token"], close_old=True))["Codex"]
         self.assertEqual(after["traffic"]["activeCount"], 0)
         self.assertEqual(held.recv(1024), b"")
@@ -1730,7 +1908,7 @@ class V262HardeningTests(unittest.TestCase):
             backup = source.export_backup()
 
         self.assertEqual(backup["format"], "proxy-panel-backup")
-        self.assertEqual(backup["version"], 1)
+        self.assertEqual(backup["version"], 2)
         self.assertNotIn("never-exported-password", json.dumps(backup, ensure_ascii=False))
         self.assertEqual(len(backup["directServers"]), 1)
         self.assertEqual(backup["directServers"][0]["name"], "BackupSrv")
@@ -1743,13 +1921,15 @@ class V262HardeningTests(unittest.TestCase):
                 with LocalPanel(0, credential_store=target_creds) as target:
                     with self.assertRaisesRegex(ValueError, "确认"):
                         target.action("/api/import-backup", {"backup": backup})
-                    res = target.action("/api/import-backup", {"backup": backup, "confirm": True})
+                    preview = target.action("/api/preview-backup", {"backup": backup})
+                    res = target.action("/api/import-backup", {"token": preview["token"], "confirm": True})
                     self.assertEqual(res["importedScenes"], 1)
                     self.assertEqual(res["importedServers"], 1)
                     self.assertEqual(res["importedApps"], 1)
                     self.assertEqual(res["skippedApps"], 2)  # Codex & Antigravity already tracked
                     # Re-importing the exact same backup skips everything cleanly
-                    res2 = target.action("/api/import-backup", {"backup": backup, "confirm": True})
+                    preview = target.action("/api/preview-backup", {"backup": backup})
+                    res2 = target.action("/api/import-backup", {"token": preview["token"], "confirm": True})
                     self.assertEqual((res2["importedScenes"], res2["importedServers"], res2["importedApps"]), (0, 0, 0))
                     self.assertEqual((res2["skippedScenes"], res2["skippedServers"], res2["skippedApps"]), (1, 1, 3))
 
@@ -1900,7 +2080,7 @@ class V264AuditFixesTests(unittest.TestCase):
         rec_direct = {**rec, "chains": ["DIRECT", "PP-System"]}
         self.assertEqual(_udp_reason(snapshot, "Codex 专用", "A", rec_direct, "DIRECT"), "UDP 命中后续规则")
 
-    def test_rule_plan_skips_sub_rule_for_parentheses_path_and_valid_listeners_yaml(self):
+    def test_rule_plan_preserves_lan_for_parentheses_path_and_valid_listeners_yaml(self):
         apps = {
             "mac:beta": {
                 "label": "App (Beta)",
@@ -1910,8 +2090,9 @@ class V264AuditFixesTests(unittest.TestCase):
         plan = rule_plan(apps, {"mac:beta": "Beta 组"}, ["US"],
                          options={"lanDirect": True, "listenerBasePort": 18200})
         rules = json.loads(plan["rules"])
-        self.assertFalse(any(r.startswith("SUB-RULE,") for r in rules))
-        self.assertIn("PROCESS-PATH,/Applications/App (Beta).app/Contents/MacOS/App,Beta 组", rules)
+        self.assertTrue(rules[0].startswith("SUB-RULE,(PROCESS-PATH-REGEX,"))
+        self.assertIn(r"\x28Beta\x29", rules[0])
+        self.assertEqual(rules[1], "PROCESS-PATH,/Applications/App (Beta).app/Contents/MacOS/App,Beta 组")
         self.assertIn("\nrules:\n  - \"IN-NAME,", plan["listenersYaml"])
 
     def test_direct_proxy_http_ipv6_upgrade_idn_bypass_and_port_zero(self):
@@ -2016,6 +2197,278 @@ class V300EmbeddedMihomoTests(unittest.TestCase):
         )
         patcher.start()
         self.addCleanup(patcher.stop)
+
+    def test_generated_groups_block_first_on_old_kernel_even_if_defaults_ignored(self):
+        from mihomo_config import build_runtime_config, AUTO_GROUP_NAME, FALLBACK_GROUP_NAME
+        app = {"Codex": {"group": "App"}}
+        selections = {"Codex": "A", SYSTEM_ID: "DIRECT", "GLOBAL": "REJECT"}
+        source = {"id": "sub:11223344", "name": "LANE-empty-guard", "url": "https://example.invalid/list"}
+        for sources in ([], [source]):
+            config = build_runtime_config(app, sources, [], options={"selections": selections})
+            self.assertFalse(config["profile"]["store-selected"])
+            groups = {g["name"]: g for g in config["proxy-groups"]}
+            for name, key in (("App", "Codex"), ("PP-System", SYSTEM_ID), ("GLOBAL", "GLOBAL")):
+                group = groups[name]
+                self.assertEqual(group["default-selected"], selections[key])
+                self.assertEqual(group["proxies"][0], "REJECT")
+                self.assertIn("DIRECT", group["proxies"])
+            if sources:
+                self.assertEqual(groups["App"]["use"], [source["name"]])
+                for group in (AUTO_GROUP_NAME, FALLBACK_GROUP_NAME):
+                    real, guard = groups[group]["use"]
+                    self.assertEqual(real, source["name"])
+                    self.assertEqual(config["proxy-providers"][guard],
+                                     {"type": "inline", "payload": [{"name": "REJECT", "type": "reject"}]})
+
+    def test_missing_app_choice_survives_unrelated_apply_undo_and_reload(self):
+        fake = FakeController()
+        self.addCleanup(fake.close)
+        fake.secret = ""
+        fake.configs["tun"]["enable"] = False
+        group = fake.proxies["Codex 专用"]
+        group.update(now="DIRECT", all=["REJECT", "B", "DIRECT"])
+        manager = Mock()
+        manager.start.return_value = manager.reload.return_value = (fake.endpoint, "user")
+        manager.status.return_value = {"available": True, "active": True, "service": {}, "runner": "user"}
+        srv = LocalPanel(0, embedded_manager=manager)
+        self.addCleanup(srv.server_close)
+        srv.embedded_options["selections"] = {"Codex": "A", "Antigravity": "B"}
+        state = srv._start_embedded()
+        self.assertEqual(rows(state)["Codex"]["selected"], "REJECT")
+        self.assertIn("Codex", state["embedded"]["selectionWarnings"][0])
+        plan = srv.panel.preview({"Antigravity": "C"})
+        changed = srv.action("/api/apply", {"confirm": True, "token": plan["token"]})
+        self.assertEqual(srv._load_embedded_options()["selections"], {"Codex": "A", "Antigravity": "C"})
+        srv.action("/api/undo", {"confirm": True, "expected": changed["undoChanges"]})
+        self.assertEqual(srv._load_embedded_options()["selections"], {"Codex": "A", "Antigravity": "B"})
+        group["all"].append("A")
+        state = srv._reload_embedded()
+        self.assertEqual(manager.reload.call_args.kwargs["options"]["selections"]["Codex"], "A")
+        self.assertEqual(rows(state)["Codex"]["selected"], "A")
+        self.assertEqual(state["embedded"]["selectionWarnings"], [])
+        srv.adapter.close()
+
+    def test_restore_verifies_block_and_respects_intentional_direct_or_reject(self):
+        srv = LocalPanel(0)
+        self.addCleanup(srv.server_close)
+        adapter = Mock(spec=RealAdapter)
+        adapter.groups = {"Codex": "g"}
+        info = {"type": "Selector", "all": ["REJECT", "DIRECT"], "now": "DIRECT"}
+        adapter.get_proxies.return_value = {"g": info}
+        adapter.get_proxy.return_value = info
+        srv._restore_selections(adapter, {"Codex": "DIRECT"})
+        adapter._request.assert_not_called()
+        with self.assertRaisesRegex(AdapterError, "回读"):
+            srv._restore_selections(adapter, {"Codex": "gone"})
+        adapter._request.assert_called_once_with("/proxies/g", {"name": "REJECT"})
+        info["all"] = ["DIRECT"]
+        with self.assertRaisesRegex(AdapterError, "缺少阻断"):
+            srv._restore_selections(adapter, {"Codex": "gone"})
+        info.update(now="REJECT", all=["REJECT", "DIRECT"])
+        srv._restore_selections(adapter, {"Codex": "REJECT"})
+        adapter._request.assert_called_once()
+
+    def test_impact_is_specific_expires_and_is_rechecked_before_disk_write(self):
+        import server
+        import storage
+        srv = LocalPanel(0)
+        self.addCleanup(srv.server_close)
+        source = srv.manage_subscriptions({"action": "add", "name": "One",
+                                           "url": "https://example.invalid/secret"})["subscriptions"][0]
+        srv.embedded_options["selections"] = {"Codex": "node", "GLOBAL": "node", SYSTEM_ID: "DIRECT"}
+        srv.saved_scenes = Mock(return_value=[{"name": "办公", "choices": {"Codex": "node"}}])
+        request = {"action": "delete", "id": source["id"], "confirm": True}
+        def prepare():
+            with self.assertRaises(server.RouteImpact) as caught:
+                srv.manage_subscriptions(request)
+            for label in ("Codex", "全局出口", "办公"):
+                self.assertIn(label, str(caught.exception))
+            self.assertNotIn("secret", str(caught.exception))
+            self.assertNotIn("默认出口", str(caught.exception))
+            return {**request, "impactToken": caught.exception.token}
+        prepared = prepare()
+        with patch("server.time.monotonic", return_value=float("inf")), self.assertRaisesRegex(ValueError, "已变化"):
+            srv.manage_subscriptions(prepared)
+        with self.assertRaisesRegex(ValueError, "已变化"):
+            srv.manage_subscriptions(prepare() | {"action": "toggle"})
+        prepared = prepare()
+        srv.embedded_options["selections"]["Codex"] = "DIRECT"
+        with self.assertRaisesRegex(ValueError, "已变化"):
+            srv.manage_subscriptions(prepared)
+        self.assertEqual(storage.load_subscriptions(server.APP_FILE), srv.subscriptions)
+        self.assertEqual(srv.subscriptions[0]["id"], source["id"])
+        srv.embedded_options["selections"]["Codex"] = "node"
+        self.assertEqual(srv.manage_subscriptions(prepare())["subscriptions"], [])
+
+    def test_unsaved_runtime_warning_is_redacted_and_retry_persists(self):
+        srv = LocalPanel(0)
+        self.addCleanup(srv.server_close)
+        srv.embedded_options["mode"] = "global"
+        with patch.object(srv, "_write_embedded_options", side_effect=OSError("private-value")):
+            srv._save_embedded_options()
+            warning = srv._get_state()["embedded"]["saveError"]
+            self.assertIn("尚未保存", warning)
+            self.assertNotIn("private-value", warning)
+            with self.assertRaisesRegex(ValueError, "尚未保存"):
+                srv.action("/api/retry-save-options", {})
+        self.assertTrue(srv.action("/api/retry-save-options", {})["saved"])
+        self.assertEqual(srv._load_embedded_options()["mode"], "global")
+        self.assertFalse(srv._get_state()["embedded"]["saveError"])
+
+    def test_direct_missing_choice_never_moves_to_first_server(self):
+        server = clean_server({"name": "Other", "host": "127.0.0.1", "port": 9999, "scheme": "http"})
+        with patch.object(DirectAdapter, "_start_listeners_locked"):
+            adapter = DirectAdapter([server], MemoryCredentialStore(), selections={"Codex": "Gone"})
+        self.addCleanup(adapter.close)
+        self.assertEqual(adapter.current_selections()["Codex"], "REJECT")
+        self.assertEqual(adapter._route_decision("Codex", "g", "in", "example.invalid")[0], "REJECT")
+        adapter.update_servers([], {"Codex": "DIRECT"})
+        self.assertEqual(adapter._route_decision("Codex", "g", "in", "example.invalid")[0], "DIRECT")
+
+    def test_rollback_restores_original_bytes_even_if_runtime_rollback_fails(self):
+        import server
+        import storage
+        srv = LocalPanel(0)
+        self.addCleanup(srv.server_close)
+        path = storage.subscriptions_file_for(server.APP_FILE)
+        before = b'{  "subscriptions" : [] }\n'
+        path.write_bytes(before)
+        with patch.object(srv, "embedded_active", True), patch.object(
+                srv, "_reload_embedded", side_effect=AdapterError("mock")) as reload:
+            with self.assertRaisesRegex(AdapterError, "未确认恢复.*内核"):
+                srv.manage_subscriptions({"action": "add", "url": "https://example.invalid/a"})
+            self.assertEqual(reload.call_count, 2)
+        self.assertEqual(path.read_bytes(), before)
+        self.assertEqual(srv.subscriptions, [])
+
+    def test_nested_global_choice_warns_about_block_and_ambiguous_origin(self):
+        srv = LocalPanel(0)
+        self.addCleanup(srv.server_close)
+        srv.embedded_options["selections"] = {"GLOBAL": "group", "Codex": "A"}
+        group = {"name": "group", "current": "REJECT", "group": True}
+        state = {"kernel": {"globalProxy": {"selected": "group"}},
+                 "resources": [group, {"name": "A", "providerSources": ["One", "Two"]}],
+                 "apps": [{"app": "Codex", "group": "group", "valid": False}]}
+        self.assertIn("已阻断", srv._selection_warnings(state)[0])
+        group["current"] = "A"
+        self.assertIn("无法确认实际来源", srv._selection_warnings(state)[0])
+
+    def test_user_candidate_write_failure_keeps_old_control_socket(self):
+        import mihomo_runtime as runtime
+        runner = runtime.UserMihomoRunner("/fake", self.root)
+        runner.ctrl_socket = str(self.root / "still-active.sock")
+        with patch("os.access", return_value=True), patch.object(runner, "stop") as stop, patch.object(
+                runtime, "_write_text_atomic", side_effect=OSError), patch.object(runtime.subprocess, "Popen") as start:
+            with self.assertRaises(OSError):
+                runner.start({"mixed-port": 17890})
+            stop.assert_not_called()
+            start.assert_not_called()
+        self.assertEqual(runner.ctrl_socket, str(self.root / "still-active.sock"))
+
+    def test_global_choice_survives_embedded_restart_and_missing_target(self):
+        fake = FakeController()
+        self.addCleanup(fake.close)
+        fake.secret = ""
+        fake.configs["mode"] = "global"
+        manager = Mock()
+        manager.start.return_value = fake.endpoint, "user"
+        manager.status.return_value = {"available": True, "active": True, "service": {}}
+        manager.service_status.return_value = {}
+        def start():
+            srv = LocalPanel(0, auto_embedded=True, embedded_manager=manager)
+            self.addCleanup(srv.server_close)
+            self.addCleanup(srv.adapter.close)
+            return srv
+        srv = start()
+        changed = srv.action("/api/global-proxy", {"confirm": True, "expected": "A",
+                             "name": "C", "source": srv.panel.traffic_source})
+        self.assertEqual(changed["kernel"]["globalProxy"]["selected"], "C")
+        fake.proxies["GLOBAL"]["now"] = "A"
+        restarted = start()
+        self.assertEqual(restarted._get_state()["kernel"]["globalProxy"]["selected"], "C")
+        fake.proxies["GLOBAL"].update(now="B", all=["REJECT", "A", "B", "DIRECT"])
+        protected = start()
+        state = protected._get_state()
+        self.assertEqual(state["kernel"]["globalProxy"]["selected"], "REJECT")
+        self.assertIn("全局出口", state["embedded"]["selectionWarnings"][0])
+        self.assertEqual(protected._load_embedded_options()["selections"]["GLOBAL"], "C")
+        fake.proxies["GLOBAL"]["all"].append("C")
+        self.assertEqual(start()._get_state()["kernel"]["globalProxy"]["selected"], "C")
+
+    def test_subscription_reload_failure_rolls_back_saved_change(self):
+        import storage
+        import server
+        srv = LocalPanel(0)
+        self.addCleanup(srv.server_close)
+        srv.manage_subscriptions({"action": "add", "url": "https://example.invalid/one"})
+        original = copy.deepcopy(srv.subscriptions)
+        with patch.object(srv, "embedded_active", True), patch.object(
+                srv, "_reload_embedded", side_effect=[AdapterError("模拟重载失败"), {}]):
+            with self.assertRaisesRegex(AdapterError, "模拟重载失败"):
+                srv.manage_subscriptions({"action": "delete", "id": original[0]["id"], "confirm": True})
+        self.assertEqual(srv.subscriptions, original)
+        self.assertEqual(storage.load_subscriptions(server.APP_FILE), original)
+
+    def test_settings_rules_and_profiles_rollback_on_rejected_reload(self):
+        import storage
+        import server
+        srv = LocalPanel(0)
+        self.addCleanup(srv.server_close)
+        profiles = copy.deepcopy(srv.profiles)
+        port = srv.embedded_options["mixedPort"]
+        for path, change in [
+            ("/api/embedded-settings", {"mixedPort": port + 1}),
+            ("/api/custom-rules", {"action": "add", "type": "DOMAIN", "payload": "demo.invalid", "policy": "DIRECT"}),
+            ("/api/tracked-apps", {"action": "remove", "app": "Codex"}),
+        ]:
+            with self.subTest(path=path), patch.object(srv, "embedded_active", True), patch.object(
+                    srv, "_reload_embedded", side_effect=[AdapterError("模拟拒绝"), {}]) as reload:
+                with self.assertRaisesRegex(AdapterError, "模拟拒绝"):
+                    srv.action(path, change)
+                self.assertEqual(reload.call_count, 2)
+                self.assertEqual(srv.embedded_options["mixedPort"], port)
+                self.assertEqual(srv._load_embedded_options()["mixedPort"], port)
+                self.assertEqual(srv.custom_rules, [])
+                self.assertEqual(storage.load_custom_rules(server.APP_FILE), [])
+                self.assertEqual(srv.load_profiles(), profiles)
+
+    def test_embedded_declared_proxy_rule_does_not_disable_default_selector(self):
+        fake = FakeController()
+        self.addCleanup(fake.close)
+        fake.secret = ""
+        fake.groups[SYSTEM_ID] = "PP-System"
+        fake.proxies["PP-System"] = {"type": "Selector", "all": ["A", "B"], "now": "A"}
+        fake.rules = [{"type": "DomainSuffix", "payload": "example.org", "proxy": "PP-System"},
+                      {"type": "Match", "payload": "", "proxy": "PP-System"}]
+        custom = [{"type": "DOMAIN-SUFFIX", "payload": "example.org", "policy": "PROXY", "enabled": True}]
+        adapter = LocalPanel._embedded_adapter(fake.endpoint, {}, custom)
+        self.addCleanup(adapter.close)
+        panel = Panel(adapter)
+        plan = panel.preview({SYSTEM_ID: "B"})
+        self.assertEqual(rows(panel.apply(plan["token"]))[SYSTEM_ID]["selected"], "B")
+        self.assertEqual(rows(panel.undo())[SYSTEM_ID]["selected"], "A")
+        fake.rules[0]["payload"] = "undeclared.example"
+        self.assertFalse(rows(panel.state())[SYSTEM_ID]["valid"])
+
+    def test_implicit_fallback_selector_uses_normal_binding_and_undo(self):
+        fake = FakeController()
+        self.addCleanup(fake.close)
+        fake.secret = ""
+        fake.groups[SYSTEM_ID] = "PP-System-2"
+        fake.proxies["PP-System-2"] = {"type": "Selector", "all": ["A", "B"], "now": "A"}
+        fake.rules = [{"type": "Match", "payload": "", "proxy": "PP-System-2"}]
+        profiles = {"custom": {"label": "Example", "group": "PP-System", "paths": []}}
+        adapter = LocalPanel._embedded_adapter(fake.endpoint, profiles)
+        self.addCleanup(adapter.close)
+        self.assertNotIn(SYSTEM_ID, profiles)
+        panel = Panel(adapter)
+        before = rows(panel.state())[SYSTEM_ID]
+        self.assertTrue(before["valid"], before["reason"])
+        plan = panel.preview({SYSTEM_ID: "B"})
+        self.assertEqual(rows(panel.apply(plan["token"]))[SYSTEM_ID]["selected"], "B")
+        self.assertEqual(rows(panel.undo())[SYSTEM_ID]["selected"], "A")
+        fake.rules.append({"type": "Domain", "payload": "example.org", "proxy": "PP-System-2"})
+        self.assertFalse(rows(panel.state())[SYSTEM_ID]["valid"])
 
     def test_mihomo_config_synthesizes_subscriptions_manual_and_app_rules(self):
         import mihomo_config
@@ -2262,7 +2715,14 @@ class V300EmbeddedMihomoTests(unittest.TestCase):
 
         # Toggle subscription -> hot reload
         sub_id = sub_res["subscriptions"][0]["id"]
-        toggled = srv.manage_subscriptions({"action": "toggle", "id": sub_id})
+        from server import RouteImpact
+        request = {"action": "toggle", "id": sub_id}
+        with self.assertRaises(RouteImpact) as check:
+            srv.manage_subscriptions(request)
+        self.assertTrue(srv.subscriptions[0]["enabled"])
+        self.assertIn("当前无法核对来源", str(check.exception))
+        self.assertEqual(len(mgr.reloads), 1)
+        toggled = srv.manage_subscriptions({**request, "impactToken": check.exception.token})
         self.assertFalse(toggled["subscriptions"][0]["enabled"])
         self.assertEqual(len(mgr.reloads), 2)
 
@@ -2297,8 +2757,103 @@ class V300EmbeddedMihomoTests(unittest.TestCase):
         # Stop embedded -> returns to mock mode
         stopped = srv._api_embedded_stop({"confirm": True})
         self.assertFalse(srv.embedded_active)
-        self.assertTrue(stopped["mock"])
+        self.assertFalse(stopped["mock"])
+        self.assertEqual(stopped["embedded"]["runtimeState"], "stopped")
         self.assertGreaterEqual(mgr.stops, 1)
+
+    def test_custom_rule_proxy_resolves_actual_fallback_without_rewriting_other_targets(self):
+        import mihomo_config
+
+        server = LocalPanel(0)
+        self.addCleanup(server.server_close)
+        server.profiles = {"Codex": {"group": "PP-System"}}
+        server.direct_servers = [{"id": "srv:test", "name": "手动代理", "scheme": "http",
+                                  "host": "192.0.2.5", "port": 1080}]
+        base = {"action": "add", "type": "DOMAIN"}
+        with self.assertRaises(ValueError):
+            server.manage_custom_rules({**base, "payload": "reserved.example.org", "policy": "PP-System"})
+        targets = ["PROXY", "PP-System-2", "手动代理", "DIRECT", "REJECT", mihomo_config.AUTO_GROUP_NAME]
+        for i, target in enumerate(targets):
+            server.manage_custom_rules({**base, "payload": f"{i}.example.org", "policy": target})
+
+        def synthesize():
+            return mihomo_config.build_runtime_config(
+                server.profiles, [], server.direct_servers, options={"customRules": server.custom_rules})
+
+        cfg = synthesize()
+        self.assertEqual(cfg["rules"][-1], "MATCH,PP-System-2")
+        for i, target in enumerate(targets):
+            expected = "PP-System-2" if target == "PROXY" else target
+            self.assertIn(f"DOMAIN,{i}.example.org,{expected}", cfg["rules"])
+        self.assertEqual(server.custom_rules[-1]["policy"], "PROXY")
+        server.direct_servers = []
+        with self.assertRaisesRegex(ValueError, "目标策略无效"):
+            synthesize()
+        stale = server.custom_rules[0]
+        toggle = {"action": "toggle", "id": stale["id"]}
+        server.manage_custom_rules(toggle)
+        with self.assertRaisesRegex(ValueError, "目标策略无效"):
+            server.manage_custom_rules(toggle)
+        self.assertFalse(server.custom_rules[0]["enabled"])
+
+    def test_active_rule_target_removal_fails_before_persistence(self):
+        import mihomo_config
+
+        server = LocalPanel(0)
+        self.addCleanup(server.server_close)
+        server.profiles = {"Codex": {"group": "应用策略"}}
+        server.direct_servers = [{"id": "srv:test", "name": "手动代理", "scheme": "http",
+                                  "host": "192.0.2.5", "port": 1080}]
+        with self.assertRaises(ValueError):
+            server.manage_custom_rules({"action": "add", "type": "DOMAIN",
+                                        "payload": "reserved.example.org", "policy": "应用策略"})
+        for idx, target in enumerate(("手动代理", mihomo_config.AUTO_GROUP_NAME)):
+            server.manage_custom_rules({"action": "add", "type": "DOMAIN",
+                                        "payload": f"{idx}.example.org", "policy": target})
+        # An old reference to the default group cannot become an app-only target.
+        server.manage_custom_rules({"action": "add", "type": "DOMAIN",
+                                    "payload": "fallback.example.org", "policy": "PP-System"})
+        with patch.object(server, "embedded_active", True), patch.object(server, "_reload_embedded") as reload:
+            with self.assertRaisesRegex(ValueError, "目标策略无效"):
+                server.manage_direct_servers({"action": "delete", "id": "srv:test", "confirm": True})
+            with self.assertRaises(ValueError):
+                server.change_profiles({"action": "group", "app": "Codex", "group": "PP-System"})
+            self.assertEqual(server.direct_servers[0]["name"], "手动代理")
+            self.assertEqual(server.profiles["Codex"]["group"], "应用策略")
+            server.custom_rules = [next(rule for rule in server.custom_rules
+                                        if rule["policy"] == mihomo_config.AUTO_GROUP_NAME)]
+            server.direct_servers = []
+            server.subscriptions = [{"id": "sub:1", "name": "订阅", "url": "https://example.invalid", "enabled": True}]
+            with self.assertRaisesRegex(ValueError, "目标策略无效"):
+                server.manage_subscriptions({"action": "toggle", "id": "sub:1"})
+            self.assertTrue(server.subscriptions[0]["enabled"])
+            reload.assert_not_called()
+        self.assertFalse((self.root / "tracked.json").exists())
+
+    def test_kernel_logs_redact_credentials_before_display_or_copy(self):
+        raw = [
+            'level=warn msg="GET https://user:private@example.test:443/sub/hidden?q=private&k=hidden"',
+            'http://example.test?code=hidden#private token=hidden SECRET: private password="hidden value"',
+            '{"access_token": "private", "api-key":"hidden", "password":"private"}',
+            r'msg="token=\"hidden value\" Authorization: Bearer private"',
+            "query=private client_secret='hidden value' refresh_token=private",
+            'level=info msg="DNS ready on 127.0.0.1:1053"',
+        ]
+        server = LocalPanel(0)
+        self.addCleanup(server.server_close)
+        with patch.object(server, "embedded_active", True), patch.object(
+                server.embedded, "get_logs", return_value={"source": "service", "lines": raw}):
+            result = server._get_kernel_logs()
+        self.assertEqual(result["source"], "service")
+        self.assertEqual(len(result["lines"]), len(raw))
+        self.assertEqual(result["lines"][-1], raw[-1])
+        self.assertIn("example.test:443", result["lines"][0])
+        self.assertIn("private", raw[0])
+        for line in result["lines"][:-1]:
+            self.assertIn("[已脱敏]", line)
+            self.assertNotRegex(line, r"private|hidden|user:|\?")
+        server.embedded_boot_error = raw[0]
+        self.assertEqual(server._embedded_summary()["bootError"], result["lines"][0])
 
     def test_v310_smart_groups_custom_rules_embedded_settings_and_logs(self):
         import mihomo_config
@@ -2314,8 +2869,8 @@ class V300EmbeddedMihomoTests(unittest.TestCase):
             {}, subs, [],
             options={"mixedPort": 17901, "allowLan": True, "chinaDirect": True, "tunStack": "gvisor", "dnsMode": "redir-host", "customRules": custom},
         )
-        self.assertTrue(cfg["allow-lan"])
-        self.assertEqual(cfg["bind-address"], "*")
+        self.assertFalse(cfg["allow-lan"])
+        self.assertEqual(cfg["bind-address"], "127.0.0.1")
         self.assertEqual(cfg["tun"]["stack"], "gvisor")
         self.assertEqual(cfg["dns"]["enhanced-mode"], "redir-host")
         self.assertEqual(cfg["proxy-providers"]["Airport A"]["header"]["User-Agent"], ["clash.meta"])
@@ -2344,13 +2899,15 @@ class V300EmbeddedMihomoTests(unittest.TestCase):
         deleted = srv.manage_custom_rules({"action": "delete", "id": rid, "confirm": True})
         self.assertEqual(len(deleted["rules"]), 0)
 
+        with self.assertRaises(ValueError):
+            srv._api_embedded_settings({"allowLan": True})
         updated_state = srv._api_embedded_settings({
-            "mixedPort": 17905, "tunStack": "system", "dnsMode": "redir-host", "allowLan": True, "chinaDirect": False,
+            "mixedPort": 17905, "tunStack": "system", "dnsMode": "redir-host", "chinaDirect": False,
         })
         self.assertEqual(updated_state["embedded"]["mixedPort"], 17905)
         self.assertEqual(updated_state["embedded"]["tunStack"], "system")
         self.assertEqual(updated_state["embedded"]["dnsMode"], "redir-host")
-        self.assertTrue(updated_state["embedded"]["allowLan"])
+        self.assertFalse(updated_state["embedded"]["allowLan"])
         self.assertFalse(updated_state["embedded"]["chinaDirect"])
 
         logs = srv._get_kernel_logs()
@@ -2370,7 +2927,7 @@ class V300EmbeddedMihomoTests(unittest.TestCase):
         project_root = Path(__file__).resolve().parent
         svc_swift = (project_root / "macOS" / "ProxyPanelService.swift").read_text(encoding="utf-8")
         self.assertIn(".withoutEscapingSlashes", svc_swift)
-        self.assertIn('serviceVersion = "2"', svc_swift)
+        self.assertIn('serviceVersion = "4"', svc_swift)
         self.assertIn('case "setSystemProxy":', svc_swift)
 
         # 3. SystemProxy.swift manualFlags must not conflate PAC/WPAD auto-discovery with manual proxy ON
@@ -2378,7 +2935,7 @@ class V300EmbeddedMihomoTests(unittest.TestCase):
         self.assertIn('manualFlags = ["HTTPEnable", "HTTPSEnable", "SOCKSEnable"]', sys_swift)
         self.assertIn('case "set":', sys_swift)
 
-        # 4. ServiceMihomoRunner flags v1 service as outdated and v2 as current
+        # 4. Only the service that supports guarded proxy changes is current.
         sock_dir = Path(tempfile.mkdtemp(prefix="pp-ver-"))
         self.addCleanup(lambda: shutil.rmtree(sock_dir, ignore_errors=True))
         sock_path = sock_dir / "svc.sock"
@@ -2420,10 +2977,238 @@ class V300EmbeddedMihomoTests(unittest.TestCase):
         st1 = runner.status()
         self.assertTrue(st1["running"])
         self.assertTrue(st1["outdated"])
+        reported_version[0] = "2"
+        self.assertTrue(runner.status()["outdated"])
+        reported_version[0] = "3"
+        self.assertTrue(runner.status()["outdated"])
         reported_version[0] = mihomo_runtime.SERVICE_PROTOCOL_VERSION
         st2 = runner.status()
         self.assertTrue(st2["running"])
         self.assertFalse(st2["outdated"])
+
+
+class NetworkAndSubscriptionTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        override = patch.multiple("server", APP_FILE=self.root / "tracked.json",
+                                  SCENE_FILE=self.root / "scenes.sqlite3")
+        override.start()
+        self.addCleanup(override.stop)
+        self.server = LocalPanel(0, credential_store=MemoryCredentialStore())
+        self.addCleanup(self.server.server_close)
+        self.post = self.server.action
+
+    def _stub_adapter(self):
+        # Exercise the real JSON parsing and port selection, with every IO boundary stubbed.
+        state = self.server.panel.state()
+        state["mock"] = False
+        adapter = RealAdapter("http://127.0.0.1:1", "", self.server.groups())
+        adapter._request = Mock(side_effect=AssertionError("不得连接真实控制器"))
+        self.server.adapter = adapter
+        self.server.panel = Panel(adapter)
+        self.server.panel.state = Mock(return_value=state)
+        return adapter
+
+    def test_nettest_ip_system_selection_and_node_preview(self):
+        with patch("socket.getaddrinfo", side_effect=AssertionError), patch("socket.create_connection", side_effect=AssertionError):
+            default = self.post("/api/nettest/ip", {})
+            self.assertTrue(default["ok"] and default["mock"])
+            self.assertEqual((default["channel"], default["expectedNode"], default["actualNode"]), ("system", "B", "B"))
+            self.assertEqual((default["ip"], default["city"], default["asn"]), ("203.0.113.36", "Central", "AS4134"))
+            self.post("/api/tracked-apps", {"action": "add", "app": SYSTEM_ID})
+            self.server.adapter.select(SYSTEM_ID, "C")
+            self.assertEqual(self.post("/api/nettest/ip", {})["countryCode"], "JP")
+            hk = self.post("/api/nettest/ip", {"node": "香港 01"})
+            self.assertEqual((hk["countryCode"], hk["lat"], hk["lon"]), ("HK", 22.28, 114.16))
+            self.assertEqual(self.post("/api/nettest/ip", {"channel": "PP-System"})["actualNode"], "C")
+            self.post("/api/proxy-mode", {"confirm": True, "mode": "global", "expected": "rule"})
+            self.assertEqual(self.post("/api/nettest/ip", {})["expectedNode"], "A")
+            with self.assertRaises(ValueError):
+                self.post("/api/nettest/ip", {"channel": "missing"})
+
+    def test_nettest_ip_uses_observed_mismatch_and_preempting_rule(self):
+        for scenario in ("mismatch", "preempted"):
+            state = self.post("/api/scenario", {"app": "Codex", "scenario": scenario})
+            row = rows(state)["Codex"]
+            result = self.post("/api/nettest/ip", {"channel": row["group"]})
+            self.assertTrue(result["conflict"])
+            self.assertEqual((result["expectedNode"], result["actualNode"]), (row["selected"], row["node"]))
+            self.assertEqual(result["ip"], "203.0.113.36")
+            self.assertEqual(result["channelLabel"], "Codex")
+        self.assertIn("api.openai.com", result["conflictRule"])
+        self.post("/api/scenario", {"app": "Codex", "scenario": "match"})
+        matched = self.post("/api/nettest/ip", {"channel": "Codex"})
+        self.assertFalse(matched["conflict"])
+        self.assertEqual(matched["conflictRule"], "")
+
+    def test_nettest_lookup_mock_public_and_invalid(self):
+        with patch("socket.getaddrinfo", side_effect=AssertionError), patch("socket.create_connection", side_effect=AssertionError):
+            for ip, code in (("1.1.1.1", "AU"), ("8.8.8.8", "US"), ("203.0.113.36", "HK"), ("142.202.1.66", "US")):
+                result = self.post("/api/nettest/lookup", {"ip": ip})
+                self.assertTrue(result["ok"] and result["mock"])
+                self.assertEqual((result["ip"], result["countryCode"]), (ip, code))
+            for ip in ("9.9.9.9", "2606:4700:4700::1111"):
+                first, second = [self.post("/api/nettest/lookup", {"ip": ip}) for _ in range(2)]
+                self.assertEqual(first["ip"], ip)
+                self.assertEqual(first["city"], second["city"])
+                self.assertFalse(first["isPrivate"])
+            for bad in ("", "1.2.3", "http://1.1.1.1", "10.0.0.1/8", "fe80::1%en0", 1, None, []):
+                with self.subTest(ip=bad), self.assertRaisesRegex(ValueError, "IPv4"):
+                    self.post("/api/nettest/lookup", {"ip": bad})
+
+    def test_nettest_lookup_private_never_probes(self):
+        for real_branch in (False, True):
+            if real_branch:
+                self._stub_adapter()
+                self.server.panel.state.side_effect = AssertionError
+            with patch("server._geoip", side_effect=AssertionError):
+                for ip in ("127.0.0.1", "192.168.1.2", "10.1.2.3", "169.254.1.1", "100.64.0.1",
+                           "224.0.0.1", "::", "::1", "fe80::1", "fd00::1", "::ffff:127.0.0.1"):
+                    item = self.post("/api/nettest/lookup", {"ip": ip})
+                    self.assertTrue(item["isPrivate"])
+                    self.assertEqual((item["country"], item["countryCode"]), ("局域网 / 保留地址", "LOCAL"))
+        self.assertTrue(self.post("/api/nettest/lookup", {"ip": "203.0.113.36"})["isPrivate"])
+
+    def test_nettest_sites_default_custom_and_invalid(self):
+        with patch("socket.getaddrinfo", side_effect=AssertionError), patch("socket.create_connection", side_effect=AssertionError):
+            result = self.post("/api/nettest/sites", {})
+            self.assertEqual([i["name"] for i in result["items"]], ["Apple", "GitHub", "Google", "YouTube", "OpenAI", "Claude"])
+            self.assertTrue(all(i["ok"] and i["latencyMs"] > 0 and i["checkedAt"] for i in result["items"]))
+            custom = {"id": "site", "name": "示例", "url": "https://example.com:8443/测试?q=1"}
+            body = {"sites": [custom], "channel": "Codex"}
+            first = self.post("/api/nettest/sites", body)["items"][0]
+            self.assertEqual((first["name"], first["statusCode"]), ("示例", 200))
+            self.assertEqual(self.post("/api/nettest/sites", body)["items"][0]["latencyMs"], first["latencyMs"])
+            for bad in ([custom] * 13, "string", [None], [], [{"url": "https://example.com/"}]):
+                with self.assertRaises(ValueError):
+                    self.post("/api/nettest/sites", {"sites": bad})
+            for url in ("file:///etc", "ftp://example.com", "http://", "https://localhost./", "http://foo.localhost",
+                        "http://127.8.0.1", "http://[::1]", "http://[::ffff:127.0.0.1]", "http://192.168.0.1",
+                        "http://10.0.0.1:80", "http://169.254.169.254", "http://0x7f000001", "http://127.1",
+                        "http://2130706433", "http://example.com:99999", "http://user:pass@example.com"):
+                with self.subTest(url=url), self.assertRaises(ValueError):
+                    self.post("/api/nettest/sites", {"sites": [custom, {**custom, "url": url}]})
+
+    def test_nettest_geoip_tunnel_and_safe_errors(self):
+        self._stub_adapter()
+        data = {"success": True, "ip": "8.8.8.8", "country_code": "US", "country": "United States",
+                "city": "Mountain View", "connection": {"asn": 15169, "isp": "Google"},
+                "timezone": {"id": "America/Los_Angeles"}, "latitude": 37.39, "longitude": -122.08}
+        with patch("server.http.client.HTTPSConnection") as connect:
+            tunnel = connect.return_value
+            response = tunnel.getresponse.return_value
+            response.status = 200
+            response.read.return_value = json.dumps(data).encode()
+            with self.assertRaisesRegex(ValueError, "面板"):
+                self.post("/api/nettest/ip", {"channel": "Codex"})
+            connect.assert_not_called()
+            result = self.post("/api/nettest/ip", {"channel": "system"})
+            self.assertFalse(result["mock"])
+            self.assertEqual(result["probeScope"], "mixedPort")
+            self.assertEqual(result["actualNode"], "")
+            self.assertEqual((result["ip"], result["asn"]), ("8.8.8.8", "AS15169"))
+            connect.assert_called_once_with("127.0.0.1", 7890, timeout=5)
+            tunnel.set_tunnel.assert_called_once_with("ipwho.is", 443)
+            result = self.post("/api/nettest/lookup", {"ip": "8.8.8.8"})
+            self.assertTrue(result["ok"])
+            self.assertEqual(tunnel.request.call_args.args, ("GET", "/8.8.8.8"))
+            response.read.return_value = b"not json"
+            self.assertFalse(self.post("/api/nettest/ip", {})["ok"])
+            tunnel.request.side_effect = TimeoutError("sensitive detail")
+            failed = self.post("/api/nettest/ip", {})
+            self.assertFalse(failed["ok"])
+            self.assertNotIn("sensitive", failed["error"])
+            self.assertEqual(tunnel.close.call_count, 4)
+
+    def test_nettest_sites_pin_dns_and_block_private_answers(self):
+        self._stub_adapter()
+        site = {"id": "web", "name": "Example", "url": "https://example.com/path?q=1"}
+        answers = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (ip, 443)) for ip in ("1.1.1.1", "127.0.0.1")]
+        with patch("server.socket.getaddrinfo", return_value=answers) as resolve, \
+                patch("server.http.client.HTTPConnection") as connect, patch("server.ssl.create_default_context") as tls:
+            failed = self.post("/api/nettest/sites", {"sites": [site]})["items"][0]
+            self.assertFalse(failed["ok"])
+            self.assertIn("非公网", failed["error"])
+            connect.assert_not_called()
+            resolve.return_value = answers[:1]
+            tunnel = connect.return_value
+            tunnel.getresponse.return_value.status = 302
+            item = self.post("/api/nettest/sites", {"sites": [site]})["items"][0]
+            self.assertEqual(item["statusCode"], 302)
+            self.assertLessEqual(connect.call_args.kwargs["timeout"], 4)
+            tunnel.set_tunnel.assert_called_once_with("1.1.1.1", 443)
+            self.assertEqual(tls.return_value.wrap_socket.call_args.kwargs["server_hostname"], "example.com")
+            self.assertEqual(tunnel.request.call_count, 1)
+            self.assertEqual(tunnel.request.call_args.args, ("HEAD", "/path?q=1"))
+            self.assertEqual(tunnel.request.call_args.kwargs["headers"]["Host"], "example.com")
+
+    def test_subscriptions_crud_refresh_and_ephemeral_quota(self):
+        path = "/api/subscriptions"
+        added = self.post(path, {"action": "add", "name": "Demo", "url": "https://example.invalid/sub", "interval": 900})
+        sub = added["subscriptions"][0]
+        self.assertEqual((sub["nodeCount"], sub["interval"]), (3, 900))
+        self.assertGreater(sub["subscriptionInfo"]["total"], sub["subscriptionInfo"]["download"])
+        self.assertTrue(sub["updatedAt"])
+        sid = sub["id"]
+        edited = self.post(path, {"action": "update", "id": sid, "name": "New", "url": "https://example.invalid/new",
+                                  "interval": 1200})["subscriptions"][0]
+        self.assertEqual((edited["name"], edited["interval"], edited["url"]), ("New", 1200, "https://example.invalid/new"))
+        self.assertEqual(self.post(path, {"action": "refresh", "id": sid})["refreshed"], [sid])
+        other = self.post(path, {"action": "add", "name": "Other", "url": "https://example.invalid/two"})["subscriptions"][1]
+        self.assertEqual(self.post(path, {"action": "refresh"})["refreshed"], [sid, other["id"]])
+        off = self.post(path, {"action": "toggle", "id": sid})["subscriptions"][0]
+        self.assertFalse(off["enabled"])
+        self.assertIsNone(off["subscriptionInfo"])
+        self.assertEqual(self.post(path, {"action": "refresh"})["refreshed"], [other["id"]])
+        with self.assertRaises(ValueError):
+            self.post(path, {"action": "refresh", "id": sid})
+        with self.assertRaises(ValueError):
+            self.post(path, {"action": "delete", "id": sid})
+        self.assertEqual(len(self.post(path, {"action": "delete", "id": sid, "confirm": True})["subscriptions"]), 1)
+        self.assertNotIn("subscriptionInfo", (self.root / ".subscriptions.json").read_text())
+
+    def test_provider_quota_parsing_nullable_metadata_and_refresh(self):
+        path = "/api/subscriptions"
+        for name in ("Demo", "Missing", "Unknown"):
+            self.post(path, {"action": "add", "name": name, "url": "https://example.invalid/sub"})
+        adapter = self._stub_adapter()
+        adapter._request.side_effect = None
+        adapter._request.return_value = {"providers": {
+            "Demo": {"vehicleType": "HTTP", "updatedAt": "2026-01-01T01:02:03Z", "proxies": [{"name": "Node"}],
+                     "subscriptionInfo": {"Upload": 10, "Download": 20, "Total": 100, "Expire": 999}},
+            "Missing": {"vehicleType": "HTTP"},
+        }}
+        providers = self.server._get_proxy_providers()
+        sub, missing, unknown = self.server.subscription_list()["subscriptions"]
+        self.assertEqual(sub["subscriptionInfo"], {"upload": 10, "download": 20, "total": 100, "expire": 999})
+        self.assertEqual(sub["subscriptionInfo"], providers[0]["subscriptionInfo"])
+        self.assertEqual((sub["updatedAt"], sub["nodeCount"]), ("2026-01-01T01:02:03Z", 1))
+        for item in (missing, unknown):
+            self.assertTrue(all(item[k] is None for k in ("subscriptionInfo", "updatedAt", "nodeCount")))
+        adapter._request.return_value["providers"]["Missing"] = {
+            "vehicleType": "HTTP", "proxies": [], "subscriptionInfo": {"total": 0, "upload": False, "Expire": -1}}
+        partial = self.server.subscription_list()["subscriptions"][1]
+        self.assertEqual(partial["nodeCount"], 0)
+        self.assertEqual(partial["subscriptionInfo"], {"upload": None, "download": None, "total": 0, "expire": None})
+        with patch.object(adapter, "refresh_proxy_provider") as refresh:
+            request = {"action": "refresh", "id": sub["id"], "confirm": True, "source": "stale"}
+            with self.assertRaisesRegex(ValueError, "外部内核"):
+                self.post(path, request)
+            refresh.assert_not_called()
+            self.post(path, {**request, "source": self.server.panel.traffic_source})
+            refresh.assert_called_once_with("Demo")
+        self.server.embedded_active = True
+        self.addCleanup(setattr, self.server, "embedded_active", False)
+        with patch.object(self.server.embedded, "status", return_value={"active": True, "available": True, "service": {}}), \
+                patch.object(adapter, "refresh_proxy_provider", side_effect=[None, None, AdapterError("失败")]) as refresh:
+            result = self.post(path, {"action": "refresh"})
+            self.assertEqual(refresh.call_args_list, [call("Demo"), call("Missing"), call("Unknown")])
+            self.assertEqual(result["failed"], [unknown["id"]])
+            self.assertEqual(result["refreshed"], [sub["id"], missing["id"]])
+        adapter._request.side_effect = AdapterError("不可用")
+        self.assertIsNone(self.server.subscription_list()["subscriptions"][0]["subscriptionInfo"])
 
 
 if __name__ == "__main__":

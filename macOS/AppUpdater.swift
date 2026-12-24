@@ -8,27 +8,59 @@ final class AppUpdater: NSObject {
         init(_ message: String) { errorDescription = message }
     }
 
-    private let bundleIdentifier = "local.proxypanel.desktop"
-    private let defaultRepository = "xiaoyoumi9924/LANE"
+    static let bundleIdentifier = "local.proxypanel.desktop"
+    static let repository = "xiaoyoumi9924/LANE"
+    static let zipName = "LANE-macOS.zip"
+
+    // Only the native check may select a release, never the WebView.
+    struct Offer {
+        let version: String
+        let download: URL
+        let checksums: URL
+        let digest: String
+
+        func matches(_ body: [String: Any]) -> Bool {
+            (body["version"] as? String) == version &&
+            (body["assetName"] as? String) == AppUpdater.zipName &&
+            (body["downloadURL"] as? String) == download.absoluteString &&
+            (body["sha256URL"] as? String) == checksums.absoluteString
+        }
+    }
+    private var pendingOffer: Offer? // private serial queue only
     private let queue = DispatchQueue(label: "local.proxypanel.app-updater")
     private let stateLock = NSLock()
     private var installing = false
 
+    private final class RestartGate {
+        let ready = DispatchSemaphore(value: 0)
+        var reason: String?
+    }
+
     func request(
         _ body: [String: Any],
         onProgress: @escaping ([String: Any]) -> Void,
+        prepareRestart: @escaping (@escaping (String?) -> Void) -> Void,
         onBeforeRestart: @escaping () -> Void,
         reply: @escaping ([String: Any]) -> Void
     ) {
         let action = body["action"] as? String ?? ""
         queue.async {
             do {
+                if action == "check" { self.pendingOffer = nil }
+                let info = Bundle.main.infoDictionary ?? [:]
+                guard info["LANEBuildChannel"] as? String == "release" else {
+                    throw Failure("本机开发版不支持自动更新，请手动安装新版本。")
+                }
+                guard let team = Self.publisher(in: info) else {
+                    throw Failure("未固定发布者身份，已停用自动更新。")
+                }
+                try self.verifyPublisher(of: Bundle.main.bundleURL, team: team)
                 let response: [String: Any]
                 switch action {
                 case "check":
                     response = try self.checkForUpdate()
                 case "install":
-                    response = try self.installUpdate(body: body, onProgress: onProgress, onBeforeRestart: onBeforeRestart)
+                    response = try self.installUpdate(body: body, team: team, onProgress: onProgress, prepareRestart: prepareRestart, onBeforeRestart: onBeforeRestart)
                 default:
                     throw Failure("无效的更新操作。")
                 }
@@ -49,37 +81,22 @@ final class AppUpdater: NSObject {
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     }
 
-    private var repository: String {
-        let configured = (Bundle.main.object(forInfoDictionaryKey: "LANEUpdateRepository") as? String)?
-            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return isValidRepository(configured) ? configured : defaultRepository
-    }
-
-    private func isValidRepository(_ value: String) -> Bool {
-        let parts = value.split(separator: "/")
-        guard parts.count == 2 else { return false }
-        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "._-"))
-        return parts.allSatisfy { part in
-            !part.isEmpty && part.unicodeScalars.allSatisfy { allowed.contains($0) }
-        }
+    static func publisher(in info: [String: Any]) -> String? {
+        guard info["LANEBuildChannel"] as? String == "release",
+              let team = info["LANEUpdateTeamID"] as? String,
+              team.utf8.count == 10,
+              team.utf8.allSatisfy({ (65...90).contains($0) || (48...57).contains($0) }) else { return nil }
+        return team
     }
 
     static func parseVersion(_ raw: String) -> [Int]? {
-        var trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.hasPrefix("v") || trimmed.hasPrefix("V") {
-            trimmed.removeFirst()
-        }
-        guard !trimmed.isEmpty else { return nil }
-        let core = trimmed.split(whereSeparator: { $0 == "-" || $0 == "+" }).first.map(String.init) ?? ""
-        guard !core.isEmpty else { return nil }
+        let core = (raw.hasPrefix("v") || raw.hasPrefix("V")) ? String(raw.dropFirst()) : raw
         let parts = core.split(separator: ".", omittingEmptySubsequences: false)
-        guard !parts.isEmpty else { return nil }
+        guard parts.count == 3 else { return nil }
         var numbers: [Int] = []
         for part in parts {
-            guard !part.isEmpty, part.allSatisfy({ $0.isASCII && $0.isNumber }), let num = Int(part) else {
-                return nil
-            }
-            numbers.append(num)
+            guard let number = Int(part), number >= 0, String(number) == part else { return nil }
+            numbers.append(number)
         }
         return numbers
     }
@@ -97,23 +114,19 @@ final class AppUpdater: NSObject {
         return false
     }
 
-    private func isTrustedGitHubURL(_ urlString: String) -> URL? {
-        guard let url = URL(string: urlString),
-              url.scheme?.lowercased() == "https",
-              let host = url.host?.lowercased() else {
-            return nil
-        }
-        if host == "github.com" || host == "api.github.com" || host.hasSuffix(".githubusercontent.com") {
-            return url
-        }
-        return nil
+    static func assetURL(named name: String, tag: String, assets: [[String: Any]]) -> URL? {
+        let matches = assets.filter { $0["name"] as? String == name }
+        let expected = "https://github.com/\(repository)/releases/download/\(tag)/\(name)"
+        guard parseVersion(tag) != nil, matches.count == 1,
+              matches[0]["browser_download_url"] as? String == expected else { return nil }
+        return URL(string: expected)
     }
 
     private func performDataRequest(_ request: URLRequest) throws -> (Data, HTTPURLResponse) {
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 15
         config.timeoutIntervalForResource = 20
-        let session = URLSession(configuration: config)
+        let session = URLSession(configuration: config, delegate: GitHubRedirects(), delegateQueue: nil)
         defer { session.finishTasksAndInvalidate() }
 
         let semaphore = DispatchSemaphore(value: 0)
@@ -142,7 +155,7 @@ final class AppUpdater: NSObject {
     }
 
     private func checkForUpdate() throws -> [String: Any] {
-        let repo = repository
+        let repo = Self.repository
         guard let url = URL(string: "https://api.github.com/repos/\(repo)/releases/latest") else {
             throw Failure("更新仓库配置无效。")
         }
@@ -191,25 +204,18 @@ final class AppUpdater: NSObject {
         let hasUpdate = Self.isNewer(cleanLatest, than: currentVersion)
 
         let assets = (json["assets"] as? [[String: Any]]) ?? []
-        let zipAssets = assets.filter {
-            (($0["name"] as? String) ?? "").lowercased().hasSuffix(".zip")
-                && isTrustedGitHubURL(($0["browser_download_url"] as? String) ?? "") != nil
+        let assetName = Self.zipName
+        let assetSize = assets.first { $0["name"] as? String == assetName }?["size"] as? Int ?? 0
+        if hasUpdate {
+            guard let zip = Self.assetURL(named: assetName, tag: rawTag, assets: assets),
+                  let sums = Self.assetURL(named: "SHA256SUMS.txt", tag: rawTag, assets: assets) else {
+                throw Failure("新版本缺少唯一且来源可信的 macOS 安装包或 SHA256SUMS.txt，已停止更新。")
+            }
+            let digest = try fetchDigest(checksumURL: sums)
+            pendingOffer = Offer(version: cleanLatest, download: zip, checksums: sums, digest: digest)
         }
-        let preferredZip = zipAssets.first {
-            let name = (($0["name"] as? String) ?? "").lowercased()
-            return name.contains("代理分配") || name.contains("lane")
-        } ?? zipAssets.first
-
-        let shaAsset = assets.first {
-            let name = (($0["name"] as? String) ?? "").lowercased()
-            return (name == "sha256sums.txt" || name.hasSuffix(".sha256") || name.contains("sha256"))
-                && isTrustedGitHubURL(($0["browser_download_url"] as? String) ?? "") != nil
-        }
-
-        let assetName = (preferredZip?["name"] as? String) ?? ""
-        let assetSize = (preferredZip?["size"] as? Int) ?? 0
-        let downloadURL = (preferredZip?["browser_download_url"] as? String) ?? ""
-        let sha256URL = (shaAsset?["browser_download_url"] as? String) ?? ""
+        let downloadURL = pendingOffer?.download.absoluteString ?? ""
+        let sha256URL = pendingOffer?.checksums.absoluteString ?? ""
         let releaseName = ((json["name"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let notes = ((json["body"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let publishedAt = (json["published_at"] as? String) ?? ""
@@ -235,7 +241,9 @@ final class AppUpdater: NSObject {
 
     private func installUpdate(
         body: [String: Any],
+        team: String,
         onProgress: @escaping ([String: Any]) -> Void,
+        prepareRestart: @escaping (@escaping (String?) -> Void) -> Void,
         onBeforeRestart: @escaping () -> Void
     ) throws -> [String: Any] {
         stateLock.lock()
@@ -255,21 +263,12 @@ final class AppUpdater: NSObject {
             }
         }
 
-        guard let rawDownload = body["downloadURL"] as? String,
-              let downloadURL = isTrustedGitHubURL(rawDownload) else {
-            throw Failure("更新包下载地址无效，仅允许从 GitHub Releases 下载。")
+        guard let offer = pendingOffer, offer.matches(body),
+              Self.isNewer(offer.version, than: currentVersion) else {
+            throw Failure("更新信息已失效或与检查结果不符，请重新检查更新。")
         }
-        let targetVersion = ((body["version"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        if !targetVersion.isEmpty && !Self.isNewer(targetVersion, than: currentVersion) {
-            throw Failure("目标版本不高于当前版本，无需更新。")
-        }
-        let assetName = ((body["assetName"] as? String) ?? downloadURL.lastPathComponent)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        let sha256URLString = ((body["sha256URL"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let sha256URL = sha256URLString.isEmpty ? nil : isTrustedGitHubURL(sha256URLString)
-        if !sha256URLString.isEmpty && sha256URL == nil {
-            throw Failure("校验文件地址无效。")
-        }
+        let targetVersion = offer.version
+        let downloadURL = offer.download
 
         let currentAppURL = Bundle.main.bundleURL.resolvingSymlinksInPath()
         guard currentAppURL.pathExtension == "app" else {
@@ -309,9 +308,9 @@ final class AppUpdater: NSObject {
             emit("downloading", percent, "正在下载更新包 \(percent)%…")
         }
 
-        if let checksumURL = sha256URL {
-            emit("verifying", 100, "正在校验更新包完整性…")
-            try verifySHA256(zipURL: zipURL, checksumURL: checksumURL, assetName: assetName)
+        emit("verifying", 100, "正在校验更新包完整性…")
+        guard try Self.sha256Hex(of: zipURL) == offer.digest else {
+            throw Failure("更新包 SHA-256 校验不匹配，已中止安装。")
         }
 
         emit("extracting", 100, "正在解压并验证应用签名…")
@@ -320,15 +319,13 @@ final class AppUpdater: NSObject {
         try runProcess("/usr/bin/ditto", arguments: ["-x", "-k", zipURL.path, extractDir.path],
                        failureMessage: "解压更新包失败，压缩包可能已损坏。")
 
-        guard let newAppURL = findVerifiedAppBundle(in: extractDir) else {
-            throw Failure("更新包内未找到有效的「代理分配.app」。")
+        let newAppURL = extractDir.appendingPathComponent("代理分配.app", isDirectory: true)
+        guard let build = Int(currentBuild),
+              Self.matchesTarget(newAppURL, version: targetVersion, after: build, team: team) else {
+            throw Failure("更新包的应用标识、发布渠道、版本、构建号或 arm64 架构不符合要求。")
         }
-        try runProcess("/usr/bin/xattr", arguments: ["-dr", "com.apple.quarantine", newAppURL.path],
-                       failureMessage: "", ignoreFailure: true)
-        try runProcess("/usr/bin/codesign", arguments: ["--verify", "--strict", "--deep", newAppURL.path],
-                       failureMessage: "更新包代码签名校验未通过，已中止安装。")
+        try verifyPublisher(of: newAppURL, team: team)
 
-        emit("installing", 100, "校验通过，正在替换并重启应用…")
         let scriptURL = stageURL.appendingPathComponent("apply-update.sh")
         let backupURL = appParentURL.appendingPathComponent(".代理分配.app.prev.\(getpid())")
         let script = """
@@ -345,7 +342,8 @@ final class AppUpdater: NSObject {
             sleep 0.2
             WAITED=$((WAITED + 1))
             if [ "$WAITED" -ge 75 ]; then
-                break
+                rm -rf "$STAGE_DIR" 2>/dev/null || true
+                exit 1
             fi
         done
 
@@ -376,6 +374,17 @@ final class AppUpdater: NSObject {
         helper.standardInput = FileHandle.nullDevice
         helper.standardOutput = FileHandle.nullDevice
         helper.standardError = FileHandle.nullDevice
+        // No helper may outlive a cancelled recovery and replace a still-running app.
+        let gate = RestartGate()
+        DispatchQueue.main.async {
+            prepareRestart { reason in
+                gate.reason = reason
+                gate.ready.signal()
+            }
+        }
+        gate.ready.wait() // private updater queue only, never the main thread
+        if let reason = gate.reason { throw Failure(reason) }
+        emit("installing", 100, "校验通过，正在替换并重启应用…")
         try helper.run()
 
         keepStageForScript = true
@@ -422,48 +431,34 @@ final class AppUpdater: NSObject {
         delegate.downloadedURL = nil
     }
 
-    private func verifySHA256(zipURL: URL, checksumURL: URL, assetName: String) throws {
+    private func fetchDigest(checksumURL: URL) throws -> String {
         var request = URLRequest(url: checksumURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
         request.setValue("LANE/\(currentVersion)", forHTTPHeaderField: "User-Agent")
         let (data, http) = try performDataRequest(request)
         guard (200...299).contains(http.statusCode), let text = String(data: data, encoding: .utf8) else {
             throw Failure("无法读取更新包校验文件（SHA256SUMS）。")
         }
-        guard let expected = parseExpectedSHA256(from: text, assetName: assetName) else {
-            throw Failure("校验文件中未找到对应安装包的 SHA-256 摘要。")
+        guard let expected = Self.parseExpectedSHA256(from: text) else {
+            throw Failure("校验文件缺少唯一且有效的 LANE-macOS.zip SHA-256 摘要。")
         }
-        let actual = try sha256Hex(of: zipURL)
-        guard actual.caseInsensitiveCompare(expected) == .orderedSame else {
-            throw Failure("更新包 SHA-256 校验不匹配，已中止安装。")
-        }
+        return expected
     }
 
-    private func parseExpectedSHA256(from text: String, assetName: String) -> String? {
-        let lines = text.split(whereSeparator: \.isNewline).map {
-            $0.trimmingCharacters(in: .whitespacesAndNewlines)
-        }.filter { !$0.isEmpty }
-        var fallback: String?
-        for line in lines {
-            let tokens = line.split(whereSeparator: { $0 == " " || $0 == "\t" })
-            guard let first = tokens.first, first.count == 64,
-                  first.allSatisfy({ $0.isHexDigit }) else { continue }
-            let hash = String(first).lowercased()
-            if tokens.count == 1 {
-                fallback = fallback ?? hash
-                continue
+    static func parseExpectedSHA256(from text: String) -> String? {
+        var result: String?
+        for line in text.split(whereSeparator: \.isNewline) {
+            let fields = line.split(whereSeparator: { $0 == " " || $0 == "\t" })
+            guard fields.count == 2, fields[0].utf8.count == 64,
+                  fields[0].allSatisfy({ $0.isASCII && $0.isHexDigit }) else { return nil }
+            if fields[1] == zipName || fields[1] == "*" + zipName {
+                guard result == nil else { return nil }
+                result = fields[0].lowercased()
             }
-            let filePart = tokens.dropFirst().joined(separator: " ")
-                .trimmingCharacters(in: CharacterSet(charactersIn: "* "))
-            let baseName = URL(fileURLWithPath: filePart).lastPathComponent
-            if baseName == assetName || filePart == assetName {
-                return hash
-            }
-            fallback = fallback ?? hash
         }
-        return lines.count == 1 ? fallback : nil
+        return result
     }
 
-    private func sha256Hex(of fileURL: URL) throws -> String {
+    static func sha256Hex(of fileURL: URL) throws -> String {
         let handle = try FileHandle(forReadingFrom: fileURL)
         defer { try? handle.close() }
         var hasher = SHA256()
@@ -475,30 +470,54 @@ final class AppUpdater: NSObject {
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
-    private func findVerifiedAppBundle(in directory: URL) -> URL? {
-        let fm = FileManager.default
-        guard let enumerator = fm.enumerator(
-            at: directory,
-            includingPropertiesForKeys: [.isDirectoryKey],
-            options: [.skipsHiddenFiles]
-        ) else {
-            return nil
-        }
-        for case let candidate as URL in enumerator {
-            guard candidate.pathExtension == "app" else { continue }
-            enumerator.skipDescendants()
-            let plistURL = candidate.appendingPathComponent("Contents/Info.plist")
-            guard let plistData = try? Data(contentsOf: plistURL),
-                  let dict = try? PropertyListSerialization.propertyList(from: plistData, format: nil) as? [String: Any],
-                  (dict["CFBundleIdentifier"] as? String) == bundleIdentifier else {
-                continue
-            }
-            return candidate
-        }
-        return nil
+    // Runtime macOS installations may not have the Xcode tools. This channel
+    // ships only thin arm64 MH_EXECUTE files, matching the build-time lipo gate.
+    static func isArm64Executable(_ url: URL) -> Bool {
+        guard FileManager.default.isExecutableFile(atPath: url.path),
+              let file = try? FileHandle(forReadingFrom: url) else { return false }
+        defer { try? file.close() }
+        guard let header = try? file.read(upToCount: 16), header.count == 16 else { return false }
+        return header.prefix(8) == Data([0xcf, 0xfa, 0xed, 0xfe, 0x0c, 0, 0, 1])
+            && header.suffix(4) == Data([2, 0, 0, 0])
     }
 
-    private func runProcess(_ path: String, arguments: [String], failureMessage: String, ignoreFailure: Bool = false) throws {
+    static let executables = ["Contents/MacOS/ProxyPanel", "Contents/Resources/ProxyPanelService", "Contents/Resources/mihomo"]
+
+    static func matchesTarget(_ app: URL, version: String, after currentBuild: Int, team: String) -> Bool {
+        let root = app.deletingLastPathComponent().resolvingSymlinksInPath()
+        let canonical = root.appendingPathComponent("代理分配.app", isDirectory: true)
+        guard app.resolvingSymlinksInPath().path == canonical.path else { return false }
+        let plist = canonical.appendingPathComponent("Contents/Info.plist")
+        guard plist.resolvingSymlinksInPath().path == plist.path,
+              let data = try? Data(contentsOf: plist),
+              let info = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+              info["CFBundleIdentifier"] as? String == bundleIdentifier,
+              info["CFBundleExecutable"] as? String == "ProxyPanel",
+              info["CFBundlePackageType"] as? String == "APPL",
+              info["CFBundleShortVersionString"] as? String == version,
+              parseVersion(version) != nil,
+              let raw = info["CFBundleVersion"] as? String, let build = Int(raw),
+              String(build) == raw, build > currentBuild,
+              publisher(in: info) == team else { return false }
+        return executables.allSatisfy {
+            let url = canonical.appendingPathComponent($0)
+            return url.resolvingSymlinksInPath().path == url.path && isArm64Executable(url)
+        }
+    }
+
+    private func verifyPublisher(of app: URL, team: String) throws {
+        // The team comes from the installed app, never the download or bridge.
+        let publisher = "anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = \"\(team)\""
+        let requirement = publisher + " and identifier \"\(Self.bundleIdentifier)\" and notarized"
+        let error = "应用未通过固定发布者 Developer ID 签名与公证校验，无法自动更新。"
+        try runProcess("/usr/bin/codesign", arguments: ["--verify", "--strict", "--deep", app.path], failureMessage: error)
+        try runProcess("/usr/bin/codesign", arguments: ["--verify", "--strict", "-R=" + requirement, app.path], failureMessage: error)
+        for name in Self.executables.dropFirst() {
+            try runProcess("/usr/bin/codesign", arguments: ["--verify", "--strict", "-R=" + publisher, app.appendingPathComponent(name).path], failureMessage: error)
+        }
+    }
+
+    private func runProcess(_ path: String, arguments: [String], failureMessage: String) throws {
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: path)
         proc.arguments = arguments
@@ -509,16 +528,34 @@ final class AppUpdater: NSObject {
             try proc.run()
             proc.waitUntilExit()
         } catch {
-            if ignoreFailure { return }
             throw Failure(failureMessage)
         }
-        if proc.terminationStatus != 0 && !ignoreFailure {
+        if proc.terminationStatus != 0 {
             throw Failure(failureMessage)
         }
     }
 }
 
-private final class DownloadRelay: NSObject, URLSessionDownloadDelegate {
+private class GitHubRedirects: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        guard let url = request.url, url.scheme == "https",
+              url.user == nil, url.password == nil, url.port == nil || url.port == 443,
+              let host = url.host?.lowercased(),
+              ["github.com", "api.github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"].contains(host) else {
+            completionHandler(nil)
+            return
+        }
+        completionHandler(request)
+    }
+}
+
+private final class DownloadRelay: GitHubRedirects, URLSessionDownloadDelegate, @unchecked Sendable {
     let semaphore = DispatchSemaphore(value: 0)
     private let onPercent: (Int) -> Void
     private var lastPercent = -1
@@ -555,23 +592,6 @@ private final class DownloadRelay: NSObject, URLSessionDownloadDelegate {
         } catch {
             self.error = error
         }
-    }
-
-    func urlSession(
-        _ session: URLSession,
-        task: URLSessionTask,
-        willPerformHTTPRedirection response: HTTPURLResponse,
-        newRequest request: URLRequest,
-        completionHandler: @escaping (URLRequest?) -> Void
-    ) {
-        guard let url = request.url,
-              url.scheme?.lowercased() == "https",
-              let host = url.host?.lowercased(),
-              (host == "github.com" || host.hasSuffix(".githubusercontent.com") || host.hasSuffix(".githubassets.com")) else {
-            completionHandler(nil)
-            return
-        }
-        completionHandler(request)
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {

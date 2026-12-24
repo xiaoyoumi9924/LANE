@@ -1,7 +1,8 @@
 """Zero-dependency Mihomo runtime configuration synthesizer for embedded mode."""
 import json
+import re
 
-from desktop_apps import DEFAULT_APPS, SYSTEM_ID, _safe_process_path, clean_group, listener_name
+from desktop_apps import LAN_DIRECT_RULES, SYSTEM_ID, clean_group, exception_paths, process_rules
 
 DEFAULT_MIXED_PORT = 17890
 DEFAULT_TUN_STACK = "mixed"
@@ -9,6 +10,26 @@ DEFAULT_FALLBACK_GROUP = "PP-System"
 AUTO_GROUP_NAME = "⚡ 自动选择"
 FALLBACK_GROUP_NAME = "🛡 故障转移"
 CUSTOM_RULE_TYPES = ("DOMAIN", "DOMAIN-SUFFIX", "DOMAIN-KEYWORD", "IP-CIDR", "IP-CIDR6", "PROCESS-NAME")
+
+
+def check_local_name(name):
+    if re.search(r"〔sub:[0-9a-f]{8,32}〕(?:备用)?$", name):
+        raise ValueError("本地节点和应用组不能使用订阅线路专用后缀，请重新命名。")
+
+
+def source_fallback(sid):
+    # A provider appends its suffix at the end of a node name. Keep a distinct namespace.
+    return f"🛡 仅此订阅〔{sid}〕备用"
+
+
+def fallback_group_name(used_group_names):
+    name = DEFAULT_FALLBACK_GROUP
+    suffix = 1
+    while name in used_group_names:
+        suffix += 1
+        name = f"{DEFAULT_FALLBACK_GROUP}-{suffix}"
+    return name
+
 
 _CHINA_DIRECT_RULES = [
     "DOMAIN-SUFFIX,cn,DIRECT",
@@ -38,14 +59,7 @@ _CHINA_DIRECT_RULES = [
     "DOMAIN-SUFFIX,mi.com,DIRECT",
     "DOMAIN-SUFFIX,huawei.com,DIRECT",
     "DOMAIN-SUFFIX,icloud.com.cn,DIRECT",
-    "IP-CIDR,127.0.0.0/8,DIRECT,no-resolve",
-    "IP-CIDR,10.0.0.0/8,DIRECT,no-resolve",
-    "IP-CIDR,172.16.0.0/12,DIRECT,no-resolve",
-    "IP-CIDR,192.168.0.0/16,DIRECT,no-resolve",
-    "IP-CIDR,169.254.0.0/16,DIRECT,no-resolve",
-    "IP-CIDR6,::1/128,DIRECT,no-resolve",
-    "IP-CIDR6,fc00::/7,DIRECT,no-resolve",
-    "IP-CIDR6,fe80::/10,DIRECT,no-resolve",
+    *LAN_DIRECT_RULES,
 ]
 
 _FAKE_IP_FILTER = [
@@ -66,17 +80,52 @@ _FAKE_IP_FILTER = [
     "www.msftconnecttest.com",
 ]
 
-_LAN_SUB_RULES = [
-    "IP-CIDR,127.0.0.0/8,DIRECT,no-resolve",
-    "IP-CIDR,10.0.0.0/8,DIRECT,no-resolve",
-    "IP-CIDR,172.16.0.0/12,DIRECT,no-resolve",
-    "IP-CIDR,192.168.0.0/16,DIRECT,no-resolve",
-    "IP-CIDR,169.254.0.0/16,DIRECT,no-resolve",
-    "IP-CIDR6,::1/128,DIRECT,no-resolve",
-    "IP-CIDR6,fc00::/7,DIRECT,no-resolve",
-    "IP-CIDR6,fe80::/10,DIRECT,no-resolve",
-    "MATCH,PASS",
-]
+
+class InvalidRulePolicy(ValueError):
+    """A rule cannot refer to this target in the generated configuration."""
+
+
+def custom_rule_targets(profiles, subscriptions, direct_servers):
+    """Return the editor's shareable targets and the exclusive app groups."""
+    dedicated = set()
+    system_group = None
+    for app, spec in (profiles or {}).items():
+        if not isinstance(spec, dict):
+            continue
+        group = clean_group(spec.get("group") or (app + " 专用"))
+        if app == SYSTEM_ID or spec.get("system"):
+            system_group = group
+        else:
+            dedicated.add(group)
+    default_group = system_group or fallback_group_name(dedicated)
+    manual = [srv["name"] for srv in direct_servers or [] if isinstance(srv, dict) and srv.get("name")]
+    shared = [default_group]
+    if manual or any(isinstance(s, dict) and s.get("enabled", True) for s in subscriptions or []):
+        shared.extend([AUTO_GROUP_NAME, FALLBACK_GROUP_NAME])
+    reserved = {"DIRECT", "REJECT", "PROXY", "GLOBAL", "PASS", "REJECT-DROP", "COMPATIBLE"}
+    return {
+        "defaultGroup": default_group,
+        "groups": [g for g in shared if g not in dedicated and g not in reserved],
+        "manualNodes": [n for n in manual if n not in dedicated and n not in shared and n not in reserved],
+    }, dedicated
+
+
+def resolve_rule_policy(rule, targets, dedicated):
+    policy = str(rule.get("policy") or "").strip()
+    if policy == "PROXY":
+        return targets["defaultGroup"]
+    if policy in dedicated:
+        raise InvalidRulePolicy(
+            f"自定义规则「{rule['payload']}」的目标策略无效。「{policy}」是应用专用组，"
+            "请在订阅 → 自定义分流规则 → 管理中预览修复或停用该规则。"
+        )
+    if policy not in ("DIRECT", "REJECT") and policy not in targets["groups"] and policy not in targets["manualNodes"]:
+        raise InvalidRulePolicy(
+            f"自定义规则「{rule['payload']}」的目标策略无效。内置内核不能直接引用订阅节点，"
+            "请选择 DIRECT、REJECT、PROXY（默认兜底）、共享策略组或手动服务器。"
+            "如需移除规则引用的资源，请先停用该规则。"
+        )
+    return policy
 
 
 def _manual_proxy_entry(srv, password):
@@ -114,7 +163,6 @@ def build_runtime_config(profiles, subscriptions, direct_servers, credentials=No
         tun_stack = DEFAULT_TUN_STACK
     lan_direct = bool(opts.get("lanDirect", True))
     china_direct = bool(opts.get("chinaDirect", True))
-    allow_lan = bool(opts.get("allowLan", False))
     dns_mode = str(opts.get("dnsMode", "fake-ip")).lower()
     if dns_mode not in ("fake-ip", "redir-host"):
         dns_mode = "fake-ip"
@@ -132,6 +180,9 @@ def build_runtime_config(profiles, subscriptions, direct_servers, credentials=No
             "url": sub["url"],
             "interval": sub.get("interval", 3600),
             "path": f"./providers/{sid}.yaml",
+            # Selector membership is keyed by name. A stable, per-source suffix
+            # survives a display rename and prevents takeover by another feed.
+            "override": {"additional-suffix": f"〔{sub['id']}〕"},
             "header": {
                 "User-Agent": ["clash.meta"],
             },
@@ -150,6 +201,7 @@ def build_runtime_config(profiles, subscriptions, direct_servers, credentials=No
             continue
         pwd = credentials.get(srv["id"]) if (credentials is not None and srv.get("id")) else ""
         proxies.append(_manual_proxy_entry(srv, pwd))
+        check_local_name(srv["name"])
         manual_names.append(srv["name"])
 
     smart_groups = []
@@ -158,6 +210,7 @@ def build_runtime_config(profiles, subscriptions, direct_servers, credentials=No
         auto_grp = {
             "name": AUTO_GROUP_NAME,
             "type": "url-test",
+            "empty-fallback": "REJECT",
             "url": "https://www.gstatic.com/generate_204",
             "interval": 300,
             "tolerance": 50,
@@ -166,6 +219,7 @@ def build_runtime_config(profiles, subscriptions, direct_servers, credentials=No
         fb_grp = {
             "name": FALLBACK_GROUP_NAME,
             "type": "fallback",
+            "empty-fallback": "REJECT",
             "url": "https://www.gstatic.com/generate_204",
             "interval": 300,
             "lazy": True,
@@ -174,77 +228,89 @@ def build_runtime_config(profiles, subscriptions, direct_servers, credentials=No
             auto_grp["proxies"] = list(manual_names)
             fb_grp["proxies"] = list(manual_names)
         if provider_names:
-            auto_grp["use"] = list(provider_names)
-            fb_grp["use"] = list(provider_names)
+            smart_sources = list(provider_names)
+            # Some kernels use COMPATIBLE for an empty group. Keep a reject-only
+            # provider last even when a different source has healthy manual nodes.
+            guard = "LANE-empty-guard"
+            taken = set(manual_names + provider_names) | {p.get("group") for p in (profiles or {}).values()
+                                                         if isinstance(p, dict)}
+            while guard in taken:
+                guard += "-"
+            proxy_providers[guard] = {"type": "inline", "payload": [{"name": "REJECT", "type": "reject"}]}
+            if not manual_names:
+                smart_sources.append(guard)
+            auto_grp["use"] = smart_sources
+            fb_grp["use"] = list(smart_sources)
         smart_groups.extend([auto_grp, fb_grp])
         smart_group_names.extend([AUTO_GROUP_NAME, FALLBACK_GROUP_NAME])
+        for sub in active_subs:
+            name = source_fallback(sub["id"])
+            if name in taken or name in smart_group_names:
+                raise ValueError("订阅备用组名称冲突，请检查手动节点、应用组和订阅。")
+            scoped = {k: v for k, v in fb_grp.items() if k not in ("use", "proxies")}
+            scoped.update(name=name, use=[sub["name"], guard])
+            smart_groups.append(scoped)
+            smart_group_names.append(name)
 
-    base_proxies = [*smart_group_names, *manual_names, "DIRECT", "REJECT"]
+    selections = opts.get("selections") or {}
+
+    def selector(app, name, other_groups=()):
+        # Mihomo falls back to the FIRST member when provider refresh removes
+        # the selected name. Keep that path closed even between UI snapshots.
+        default = AUTO_GROUP_NAME if smart_groups and app != "GLOBAL" else "DIRECT"
+        group = {
+            "name": name, "type": "select",
+            "proxies": ["REJECT", *smart_group_names, *manual_names, "DIRECT", *other_groups],
+            "default-selected": selections.get(app) or default,
+        }
+        if provider_names:
+            group["use"] = list(provider_names)
+        return group
+
     proxy_groups = []
     rules = []
     sub_rules = {}
     seen_paths = set()
-    used_group_names = set(smart_group_names)
+    targets, dedicated = custom_rule_targets(profiles, subscriptions, direct_servers)
     fallback_group = None
+    exceptions = {}
+    for rule in custom_rules:
+        if isinstance(rule, dict) and "scope" in rule and rule.get("enabled", True):
+            scope = rule["scope"]
+            exception_paths(scope, profiles or {})
+            exceptions.setdefault(scope, []).append(rule)
 
     for app, spec in (profiles or {}).items():
         if not isinstance(spec, dict):
             continue
         group = clean_group(spec.get("group") or (app + " 专用"))
-        used_group_names.add(group)
-        grp_def = {"name": group, "type": "select", "proxies": list(base_proxies)}
-        if provider_names:
-            grp_def["use"] = list(provider_names)
-        proxy_groups.append(grp_def)
+        check_local_name(group)
+        proxy_groups.append(selector(app, group))
 
         if spec.get("system") or app == SYSTEM_ID:
             fallback_group = group
             continue
 
-        paths = [p for p in (spec.get("paths") or []) if _safe_process_path(p) and p not in seen_paths]
-        if paths:
-            seen_paths.update(paths)
-            iname = listener_name(app)
-            sub_name = "sub-" + iname
-            has_sub = False
-            for path in paths:
-                if lan_direct and "(" not in path and ")" not in path:
-                    rules.append(f"SUB-RULE,(PROCESS-PATH,{path}),{sub_name}")
-                    has_sub = True
-                rules.append(f"PROCESS-PATH,{path},{group}")
-            if has_sub:
-                sub_rules[sub_name] = list(_LAN_SUB_RULES)
-        elif spec.get("legacy") or app in DEFAULT_APPS:
-            rules.append(f"PROCESS-NAME,{app},{group}")
+        paths = [p for p in (spec.get("paths") or []) if p not in seen_paths]
+        seen_paths.update(paths)
+        rules.extend(process_rules(app, spec, group, paths, lan_direct, sub_rules,
+                                   exceptions=exceptions.get(app, ())))
 
     if not fallback_group:
-        fallback_group = DEFAULT_FALLBACK_GROUP
-        suffix = 1
-        while fallback_group in used_group_names:
-            suffix += 1
-            fallback_group = f"{DEFAULT_FALLBACK_GROUP}-{suffix}"
-        fb_def = {"name": fallback_group, "type": "select", "proxies": list(base_proxies)}
-        if provider_names:
-            fb_def["use"] = list(provider_names)
-        proxy_groups.append(fb_def)
+        fallback_group = targets["defaultGroup"]
+        proxy_groups.append(selector(SYSTEM_ID, fallback_group))
 
+    proxy_groups.append(selector("GLOBAL", "GLOBAL", [g["name"] for g in proxy_groups]))
     proxy_groups.extend(smart_groups)
 
-    valid_policies = {"DIRECT", "REJECT", fallback_group, *used_group_names, *manual_names}
     for rule in custom_rules:
-        if not isinstance(rule, dict) or not rule.get("enabled", True):
+        if not isinstance(rule, dict) or "scope" in rule or not rule.get("enabled", True):
             continue
         rtype = str(rule.get("type") or "").upper()
         payload = str(rule.get("payload") or "").strip()
-        policy = str(rule.get("policy") or "").strip()
         if rtype not in CUSTOM_RULE_TYPES or not payload or "," in payload or "\n" in payload or "\r" in payload:
             continue
-        if policy == "PROXY":
-            policy = fallback_group
-        if not policy or "," in policy or "\n" in policy or "\r" in policy:
-            continue
-        if policy not in valid_policies:
-            policy = fallback_group
+        policy = resolve_rule_policy(rule, targets, dedicated)
         if rtype in ("IP-CIDR", "IP-CIDR6"):
             rules.append(f"{rtype},{payload},{policy},no-resolve")
         else:
@@ -257,8 +323,10 @@ def build_runtime_config(profiles, subscriptions, direct_servers, credentials=No
 
     config = {
         "mixed-port": mixed_port,
-        "allow-lan": allow_lan,
-        "bind-address": "*" if allow_lan else "127.0.0.1",
+        # LAN is a session-only TCP relay in the unprivileged panel. Neither
+        # runner may retain a reachable listener after that panel exits.
+        "allow-lan": False,
+        "bind-address": "127.0.0.1",
         "mode": mode,
         "log-level": "warning",
         "ipv6": True,
@@ -268,7 +336,9 @@ def build_runtime_config(profiles, subscriptions, direct_servers, credentials=No
         "external-controller": "",
         "external-ui": "",
         "profile": {
-            "store-selected": True,
+            # Restore by stable application ID. A stale group-name cache can
+            # otherwise override a changed selection or a re-used group name.
+            "store-selected": False,
             "store-fake-ip": True,
         },
         "dns": {

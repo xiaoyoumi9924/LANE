@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 
 from adapter import AdapterError, RealAdapter
 from desktop_apps import (DEFAULT_APPS, ID_REG, MAX_TRACKED, SYSTEM, SYSTEM_ID,
-                          clean_extra_paths, clean_group, inspect_bundle, inspect_executable)
+                          clean_extra_paths, clean_group, exception_entry, inspect_bundle, inspect_executable)
 from direct_proxy import clean_server
 
 
@@ -49,6 +49,41 @@ def _ensure_private_file(path):
         pass
 
 
+class ConfigSnapshot:
+    """Save exact pre-edit bytes, including the distinction between missing and empty."""
+
+    def __init__(self, path):
+        self.path = path
+        self.original = self._read()
+
+    def _read(self):
+        try:
+            return self.path.read_bytes()
+        except FileNotFoundError:
+            if self.path.is_symlink():
+                raise
+            return None
+
+    def restore(self):
+        if self._read() == self.original:
+            return
+        if self.original is None:
+            self.path.unlink(missing_ok=True)
+        else:
+            handle = tempfile.NamedTemporaryFile(dir=self.path.parent, prefix=".rollback-", delete=False)
+            tmp = Path(handle.name)
+            try:
+                with handle:
+                    handle.write(self.original)
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                os.replace(tmp, self.path)
+            finally:
+                tmp.unlink(missing_ok=True)
+        if self._read() != self.original:
+            raise OSError("未能确认配置回滚。")
+
+
 def settings_file_for(app_file):
     return app_file.with_name(".panel-settings.json")
 
@@ -59,6 +94,55 @@ def direct_file_for(app_file):
 
 def subscriptions_file_for(app_file):
     return app_file.with_name(".subscriptions.json")
+
+
+def _unique_object(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError
+    return result
+
+
+def _read_config(path, label, default, parse):
+    try:
+        raw = path.read_bytes()
+    except FileNotFoundError:
+        if not path.is_symlink():
+            return default
+        raise ValueError(f"{label}文件链接失效，请修复 {path.name}。") from None
+    except OSError:
+        raise ValueError(f"无法读取{label}文件 {path.name}，请检查文件与权限。") from None
+    try:
+        data = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_object)
+        if not isinstance(data, dict):
+            raise ValueError
+        # Also reject non-finite numbers and unpaired surrogates before a later save.
+        json.dumps(data, ensure_ascii=False, allow_nan=False).encode()
+        return parse(data)
+    except (ValueError, TypeError, RecursionError, AdapterError):
+        # Neither decoder errors nor validator messages may expose subscription URLs.
+        raise ValueError(f"{label}文件 {path.name} 已损坏或含无效条目，已阻止覆盖，请修复或恢复原文件。") from None
+
+
+def _entries(data, key, limit, clean):
+    entries = data.get(key)
+    if (not isinstance(entries, list) or len(entries) > limit
+            or type(data.get("version", 1)) is not int or data.get("version", 1) != 1):
+        raise ValueError
+    result, ids, names = [], set(), set()
+    for item in entries:
+        if not isinstance(item, dict) or type(item.get("enabled", True)) is not bool:
+            raise ValueError
+        entry = clean(item, existing_id=item.get("id"))
+        if ("id" in item and item["id"] != entry["id"]) or entry["id"] in ids:
+            raise ValueError
+        ids.add(entry["id"])
+        if "name" in entry:
+            if entry["name"] in names:
+                raise ValueError
+            names.add(entry["name"])
+        result.append(entry)
+    return result
 
 
 _SUB_ID_REG = re.compile(r"^sub:[0-9a-f]{8,32}$")
@@ -73,7 +157,12 @@ def clean_subscription(raw, existing_id=None):
             or any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in url.strip())):
         raise ValueError("请输入有效的 HTTP 或 HTTPS 订阅链接。")
     url = url.strip()
-    parsed = urlsplit(url)
+    try:
+        parsed = urlsplit(url)
+        if parsed.port == 0:
+            raise ValueError
+    except ValueError:
+        raise ValueError("订阅链接格式无效。") from None
     if (parsed.scheme.lower() not in ("http", "https")
             or not parsed.hostname or parsed.username is not None or parsed.password is not None):
         raise ValueError("订阅链接必须为不含内嵌账密的 HTTP 或 HTTPS 地址。")
@@ -97,28 +186,19 @@ def clean_subscription(raw, existing_id=None):
 
 
 def load_subscriptions(app_file):
-    try:
-        data = json.loads(subscriptions_file_for(app_file).read_text(encoding="utf-8"))
-    except (FileNotFoundError, OSError, ValueError):
-        return []
-    raw_list = data.get("subscriptions") if isinstance(data, dict) else None
-    if not isinstance(raw_list, list):
-        return []
-    items, seen_ids, seen_names = [], set(), set()
-    for entry in raw_list[:32]:
-        try:
-            sub = clean_subscription(entry, existing_id=entry.get("id") if isinstance(entry, dict) else None)
-        except ValueError:
-            continue
-        if sub["id"] in seen_ids or sub["name"] in seen_names:
-            continue
-        seen_ids.add(sub["id"])
-        seen_names.add(sub["name"])
-        items.append(sub)
-    return items
+    def parse(data):
+        items = _entries(data, "subscriptions", 32, clean_subscription)
+        for raw, item in zip(data["subscriptions"], items):
+            if (not isinstance(raw.get("name", ""), str)
+                    or type(raw.get("interval", 3600)) is not int
+                    or raw.get("interval", 3600) != item["interval"]):
+                raise ValueError
+        return items
+    return _read_config(subscriptions_file_for(app_file), "订阅", [], parse)
 
 
 def save_subscriptions(app_file, subscriptions):
+    load_subscriptions(app_file)  # Detect corruption since startup, even for a full replacement.
     write_json_atomic(subscriptions_file_for(app_file), ".subscriptions-",
                       {"subscriptions": subscriptions}, private=True)
 
@@ -210,30 +290,48 @@ def write_profiles(app_file, profiles):
     write_json_atomic(app_file, ".tracked-apps-", payload)
 
 
+def _check_selections(values, *, apps=False):
+    if not isinstance(values, dict) or any(
+            not key.strip() or (apps and not ID_REG.fullmatch(key))
+            or not isinstance(value, str) or not value.strip() for key, value in values.items()):
+        raise ValueError
+    return values
+
+
+def _parse_settings(data):
+    if "endpoint" in data:
+        if not isinstance(data["endpoint"], str):
+            raise ValueError
+        RealAdapter(data["endpoint"], "", {}, {})
+    port = data.get("embeddedMixedPort", 1024)
+    if type(port) is not int or not 1024 <= port <= 65535:
+        raise ValueError
+    for key in ("embeddedTun", "embeddedAllowLan", "embeddedLanDirect", "embeddedChinaDirect"):
+        if key in data and type(data[key]) is not bool:
+            raise ValueError
+    if data.get("embeddedMode", "rule") not in ("rule", "global", "direct"):
+        raise ValueError
+    for key, options in (("embeddedTunStack", ("mixed", "system", "gvisor")),
+                         ("embeddedDnsMode", ("fake-ip", "redir-host"))):
+        if key in data and (not isinstance(data[key], str) or data[key].lower() not in options):
+            raise ValueError
+    _check_selections(data.get("embeddedSelections", {}))
+    return data
+
+
 def load_panel_settings(app_file):
-    try:
-        data = json.loads(settings_file_for(app_file).read_text(encoding="utf-8"))
-    except (FileNotFoundError, OSError, ValueError):
-        return {}
-    return data if isinstance(data, dict) else {}
+    return _read_config(settings_file_for(app_file), "面板设置", {}, _parse_settings)
 
 
 def save_panel_settings(app_file, updates):
     current = load_panel_settings(app_file)
     current.update(updates)
+    _parse_settings(current)
     write_json_atomic(settings_file_for(app_file), ".panel-settings-", current, private=True)
 
 
 def load_last_endpoint(app_file):
-    data = load_panel_settings(app_file)
-    endpoint = data.get("endpoint")
-    if not isinstance(endpoint, str) or not endpoint:
-        return DEFAULT_ENDPOINT
-    try:
-        RealAdapter(endpoint, "", {}, {})
-    except AdapterError:
-        return DEFAULT_ENDPOINT
-    return endpoint
+    return load_panel_settings(app_file).get("endpoint", DEFAULT_ENDPOINT)
 
 
 def save_last_endpoint(app_file, endpoint):
@@ -241,35 +339,14 @@ def save_last_endpoint(app_file, endpoint):
 
 
 def load_direct_config(app_file):
-    try:
-        data = json.loads(direct_file_for(app_file).read_text(encoding="utf-8"))
-    except (FileNotFoundError, OSError, ValueError):
-        return [], {}
-    if not isinstance(data, dict):
-        return [], {}
-    raw_servers = data.get("servers")
-    servers, seen_ids, seen_names = [], set(), set()
-    if isinstance(raw_servers, list):
-        for item in raw_servers[:64]:
-            try:
-                srv = clean_server(item, existing_id=item.get("id") if isinstance(item, dict) else None)
-            except ValueError:
-                continue
-            if srv["id"] in seen_ids or srv["name"] in seen_names:
-                continue
-            seen_ids.add(srv["id"])
-            seen_names.add(srv["name"])
-            servers.append(srv)
-    raw_sel = data.get("selections")
-    selections = {}
-    if isinstance(raw_sel, dict):
-        for app, val in raw_sel.items():
-            if isinstance(app, str) and ID_REG.fullmatch(app) and isinstance(val, str) and val:
-                selections[app] = val
-    return servers, selections
+    def parse(data):
+        return (_entries(data, "servers", 64, clean_server),
+                _check_selections(data.get("selections", {}), apps=True))
+    return _read_config(direct_file_for(app_file), "手动服务器", ([], {}), parse)
 
 
 def save_direct_config(app_file, servers, selections):
+    load_direct_config(app_file)
     write_json_atomic(direct_file_for(app_file), ".direct-proxies-",
                       {"servers": servers, "selections": selections})
 
@@ -298,22 +375,26 @@ def validate_scene_choices(choices):
     return choices
 
 
+def _read_scenes(db):
+    rows = db.execute("SELECT name, choices FROM scenes ORDER BY name").fetchall()
+    try:
+        return [{"name": name, "choices": json.loads(choices)} for name, choices in rows]
+    except (ValueError, TypeError, RecursionError):
+        raise ValueError("本地情景数据库内容已损坏。") from None
+
+
 def load_scenes(scene_file):
     if not scene_file.exists():
         return []
     try:
         with closing(sqlite3.connect(scene_file.as_uri() + "?mode=ro", uri=True)) as db:
-            rows = db.execute("SELECT name, choices FROM scenes ORDER BY name").fetchall()
+            return _read_scenes(db)
     except sqlite3.OperationalError as exc:
         if "no such table" in str(exc).lower():
             return []
         raise ValueError("本地情景数据库读取失败。") from None
     except sqlite3.Error:
         raise ValueError("本地情景数据库读取失败。") from None
-    try:
-        return [{"name": name, "choices": json.loads(choices)} for name, choices in rows]
-    except (json.JSONDecodeError, TypeError):
-        raise ValueError("本地情景数据库内容已损坏。") from None
 
 
 def insert_scene(scene_file, name, choices):
@@ -400,13 +481,16 @@ def import_scenes(scene_file, backup):
         if created:
             _precreate_private_file(scene_file)
         with closing(sqlite3.connect(scene_file)) as db, db:
+            db.execute("BEGIN IMMEDIATE")
             db.execute("CREATE TABLE IF NOT EXISTS scenes (name TEXT PRIMARY KEY, choices TEXT NOT NULL)")
             for name, choices in prepared.items():
                 row = db.execute("INSERT OR IGNORE INTO scenes VALUES (?, ?)", (name, choices))
                 imported += row.rowcount
+            # A readback failure must abort the INSERTs, not follow their commit.
+            merged = _read_scenes(db)
     except (sqlite3.Error, OSError):
         raise ValueError("无法导入到本地情景数据库。") from None
-    return {"imported": imported, "skipped": len(prepared) - imported, "scenes": load_scenes(scene_file)}
+    return {"imported": imported, "skipped": len(prepared) - imported, "scenes": merged}
 
 
 def export_full_backup(scene_file, profiles, direct_servers):
@@ -460,8 +544,17 @@ def clean_custom_rule(item, existing_id=None):
     if not policy or len(policy) > 120 or any(c in policy for c in (",", "\n", "\r", "\x00")) or not policy.isprintable():
         raise ValueError("请选择有效的分流动作或策略组。")
     rid = existing_id if (isinstance(existing_id, str) and existing_id.startswith("rule:")) else ("rule:" + secrets.token_hex(8))
+    if "scope" in item:
+        scope = item["scope"]
+        if (not isinstance(scope, str) or not ID_REG.fullmatch(scope) or scope == SYSTEM_ID
+                or not isinstance(item.get("payload"), str) or type(item.get("enabled", True)) is not bool
+                or item.get("policy") not in ("DIRECT", "REJECT")):
+            raise ValueError("应用域名例外的作用范围、匹配目标或动作无效。")
+        payload = payload.lower()
+        exception_entry({"type": rtype, "payload": payload, "policy": policy})
     return {
         "id": rid,
+        **({"scope": item["scope"]} if "scope" in item else {}),
         "type": rtype,
         "payload": payload,
         "policy": policy,
@@ -470,28 +563,28 @@ def clean_custom_rule(item, existing_id=None):
 
 
 def load_custom_rules(app_file):
-    try:
-        data = json.loads(custom_rules_file_for(app_file).read_text(encoding="utf-8"))
-    except (FileNotFoundError, OSError, ValueError):
-        return []
-    raw = data.get("rules") if isinstance(data, dict) else None
-    if not isinstance(raw, list):
-        return []
-    rules, seen_ids = [], set()
-    for item in raw[:200]:
-        try:
-            rule = clean_custom_rule(item, existing_id=item.get("id") if isinstance(item, dict) else None)
-        except ValueError:
-            continue
-        if rule["id"] in seen_ids:
-            continue
-        seen_ids.add(rule["id"])
-        rules.append(rule)
-    return rules
+    def parse(data):
+        # Older readers must reject scoped files instead of discarding scope.
+        if type(data.get("version")) is int and data["version"] == 2:
+            data = {**data, "version": 1}
+        rules = _entries(data, "rules", 200, clean_custom_rule)
+        matches = {(rule.get("scope"), rule["type"], rule["payload"].casefold()) for rule in rules}
+        if len(matches) != len(rules):
+            raise ValueError
+        for item in data["rules"]:
+            if (not isinstance(item.get("payload"), str)
+                    or ("id" in item and not item["id"].removeprefix("rule:").strip())
+                    or not isinstance(item.get("policy", "DIRECT"), str)
+                    or not item.get("policy", "DIRECT").strip()):
+                raise ValueError
+        return rules
+    return _read_config(custom_rules_file_for(app_file), "自定义规则", [], parse)
 
 
 def save_custom_rules(app_file, rules):
-    write_json_atomic(custom_rules_file_for(app_file), ".custom-rules-", {"version": 1, "rules": rules})
+    load_custom_rules(app_file)
+    version = 2 if any("scope" in rule for rule in rules) else 1
+    write_json_atomic(custom_rules_file_for(app_file), ".custom-rules-", {"version": version, "rules": rules})
 
 
 def parse_full_backup(backup):
@@ -573,10 +666,93 @@ def parse_full_backup(backup):
         raise ValueError("备份中的代理服务器列表格式无效。")
     parsed_servers, seen_names = [], set()
     for item in raw_servers:
-        srv = clean_server(item)
+        # A backup must never bind a new server to an existing credential key.
+        srv = clean_server({**item, "id": None} if isinstance(item, dict) else item)
         if srv["name"] in seen_names:
             raise ValueError("备份中有同名的代理服务器，未导入任何内容。")
         seen_names.add(srv["name"])
         parsed_servers.append(srv)
 
     return {"scenes": scenes, "trackedApps": parsed_apps, "directServers": parsed_servers}
+
+
+def nettest_public_address(address):
+    import ipaddress
+
+    if isinstance(address, ipaddress.IPv6Address):
+        if address.ipv4_mapped:
+            return nettest_public_address(address.ipv4_mapped)
+        if address.is_site_local or address.sixtofour or address.teredo:
+            return False
+    return address.is_global and not address.is_multicast and not address.is_reserved
+
+
+def nettest_url_parts(url):
+    """Validate without DNS. Check every DNS answer again at probe time."""
+    import ipaddress
+
+    if not isinstance(url, str) or not url.isprintable() or not 1 <= len(url) <= 2048:
+        raise ValueError("站点地址无效或过长。")
+    try:
+        parts = urlsplit(url)
+        if (parts.scheme not in ("http", "https") or not parts.hostname or parts.username is not None
+                or "\\" in url or "%" in parts.netloc or any(c.isspace() for c in url)
+                or parts.port == 0 or parts.netloc.endswith(":")):
+            raise ValueError
+        host = parts.hostname.encode("idna").decode("ascii").lower().removesuffix(".")
+        port = parts.port or (443 if parts.scheme == "https" else 80)
+    except ValueError:
+        raise ValueError("站点地址必须是有效的 HTTP 或 HTTPS 公网地址，不能含账号密码。") from None
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        # Reject alternative numeric spellings and local names even in offline mode.
+        labels = host.split(".")
+        if (len(labels) < 2 or len(host) > 253 or labels[-1] in ("localhost", "local", "internal")
+                or re.fullmatch(r"(?:0x[0-9a-f]+|[0-9]+)", labels[-1])
+                or any(not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", part) for part in labels)):
+            raise ValueError("请使用有效的公网域名，禁止测试本机或内网地址。") from None
+    else:
+        if not nettest_public_address(address):
+            raise ValueError("禁止测试本机、内网或保留地址。")
+    return parts, host, port
+
+
+def nettest_file_for(app_file):
+    return app_file.with_name(".nettest-prefs.json")
+
+
+def clean_nettest_prefs(prefs):
+    if (not isinstance(prefs, dict) or set(prefs) != {"auto", "sites"} or type(prefs["auto"]) is not bool
+            or not isinstance(prefs["sites"], list) or len(prefs["sites"]) > 6):
+        raise ValueError("网络测试偏好格式无效，最多保存 6 个自定义站点。")
+    sites = []
+    seen = {("https", host, 443, "/") for host in
+            ("www.apple.com", "github.com", "www.google.com", "www.youtube.com", "openai.com", "claude.ai")}
+    for item in prefs["sites"]:
+        if (not isinstance(item, dict) or set(item) != {"name", "url"}
+                or not isinstance(item["name"], str) or not item["name"].isprintable()
+                or not 1 <= len(item["name"].strip()) <= 40):
+            raise ValueError("请检查站点名称和地址。")
+        url = item["url"]
+        parts, host, port = nettest_url_parts(url)
+        if "?" in url or "#" in url:
+            raise ValueError("查询参数或片段可能含敏感信息，请选择仅本次使用。")
+        key = (parts.scheme, host, port, (parts.path or "/").casefold())
+        if key in seen:
+            raise ValueError("测试站点地址重复。")
+        seen.add(key)
+        sites.append({"name": item["name"].strip(), "url": url})
+    return {"auto": prefs["auto"], "sites": sites}
+
+
+def load_nettest_prefs(app_file):
+    return _read_config(nettest_file_for(app_file), "网络测试偏好", {"auto": True, "sites": []},
+                        clean_nettest_prefs)
+
+
+def save_nettest_prefs(app_file, prefs):
+    clean = clean_nettest_prefs(prefs)
+    load_nettest_prefs(app_file)  # Never overwrite a corrupt existing file.
+    write_json_atomic(nettest_file_for(app_file), ".nettest-", clean, private=True)
+    return clean

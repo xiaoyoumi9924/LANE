@@ -14,8 +14,8 @@ private let runtimeDir = serviceRoot + "/runtime"
 private let configPath = runtimeDir + "/config.yaml"
 private let serviceSocketPath = "/var/run/proxypanel-service.sock"
 private let mihomoSocketPath = "/var/run/proxypanel-mihomo.sock"
-private let proxyBackupPath = serviceRoot + "/proxy-backup.json"
-private let serviceVersion = "2"
+private let proxyReceiptPath = serviceRoot + "/proxy-receipts-v3.plist"
+private let serviceVersion = "4"
 private let maxRequestBytes = 2 * 1024 * 1024
 
 private struct Policy: Decodable {
@@ -104,13 +104,14 @@ private final class MihomoController {
             logLock.unlock()
             return ["ok": true, "lines": lines]
         case "stop":
-            stopMihomo()
+            guard stopMihomo() else {
+                return ["ok": false, "error": "未能确认服务内核退出，请检查进程状态。"]
+            }
             return ["ok": true, "mihomoRunning": false]
         case "setSystemProxy":
-            let enabled = (body["enabled"] as? Bool) ?? false
-            let host = body["host"] as? String
-            let port = body["port"] as? Int
-            return setSystemProxy(enabled: enabled, host: host, port: port)
+            return ["ok": false, "error": "请升级桌面客户端以核对接管记录。"]
+        case "setSystemProxyV3":
+            return setSystemProxy(body)
         default:
             return ["ok": false, "error": "不支持的服务操作。"]
         }
@@ -126,9 +127,18 @@ private final class MihomoController {
         sanitized["external-controller"] = ""
         sanitized["external-controller-unix"] = mihomoSocketPath
         sanitized["external-ui"] = ""
-        let allowLan = (sanitized["allow-lan"] as? Bool) ?? false
-        sanitized["allow-lan"] = allowLan
-        sanitized["bind-address"] = allowLan ? "*" : "127.0.0.1"
+        // The unprivileged panel alone owns temporary LAN sharing. Never
+        // expose a privileged listener, even for an older IPC client.
+        sanitized["allow-lan"] = false
+        sanitized["bind-address"] = "127.0.0.1"
+        for key in ["external-controller-tls", "external-controller-pipe", "listeners", "tunnels",
+                    "port", "socks-port", "redir-port", "tproxy-port", "ss-config", "vmess-config"] {
+            sanitized.removeValue(forKey: key)
+        }
+        if var dns = sanitized["dns"] as? [String: Any] {
+            dns["listen"] = "127.0.0.1:0"
+            sanitized["dns"] = dns
+        }
         if var tun = sanitized["tun"] as? [String: Any] {
             tun["enable"] = tunEnabled
             sanitized["tun"] = tun
@@ -155,13 +165,15 @@ private final class MihomoController {
         guard verifyRootOwnedExecutable(mihomoPath) else {
             return ["ok": false, "error": "内置 Mihomo 文件校验失败，请重新安装服务。"]
         }
-        stopMihomoLocked()
         do {
             try sanitizeAndWriteConfig(config, tunEnabled: tunEnabled)
         } catch {
             return ["ok": false, "error": "无法写入内核运行配置。"]
         }
-        unlink(mihomoSocketPath)
+        // Keep the old listener available until the replacement config is on disk.
+        guard stopMihomoLocked() else {
+            return ["ok": false, "error": "旧内核仍在运行，已取消重复启动。"]
+        }
         let proc = Process()
         let pipe = Pipe()
         proc.executableURL = URL(fileURLWithPath: mihomoPath)
@@ -298,21 +310,26 @@ private final class MihomoController {
         return head.contains(" 204 ") || head.contains(" 200 ")
     }
 
-    func stopMihomo() {
+    @discardableResult
+    func stopMihomo() -> Bool {
         lock.lock()
         defer { lock.unlock() }
-        stopMihomoLocked()
+        return stopMihomoLocked()
     }
 
-    private func setSystemProxy(enabled: Bool, host: String?, port: Int?) -> [String: Any] {
-        if enabled {
-            guard let host, ["127.0.0.1", "::1"].contains(host),
-                  let port, (1...65535).contains(port) else {
-                return ["ok": false, "error": "无效的本机代理监听地址或端口。"]
-            }
+    private func setSystemProxy(_ body: [String: Any]) -> [String: Any] {
+        guard let enabled = body["enabled"] as? Bool, let primary = body["primary"] as? Bool,
+              !enabled || primary, let serviceId = body["id"] as? String, !serviceId.isEmpty,
+              let nonce = body["nonce"] as? String, UUID(uuidString: nonce) != nil,
+              let deadline = body["deadline"] as? Double,
+              let encoded = body["expected"] as? String, let data = Data(base64Encoded: encoded),
+              let expected = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+              let host = body["host"] as? String, ["127.0.0.1", "::1"].contains(host),
+              let port = body["port"] as? Int, (1...65535).contains(port) else {
+            return ["ok": false, "unchanged": true, "error": "缺少有效的代理快照。"]
         }
         guard let prefs = SCPreferencesCreate(nil, "ProxyPanelService" as CFString, nil) else {
-            return ["ok": false, "error": "无法打开 macOS 网络偏好设置。"]
+            return ["ok": false, "unchanged": true, "error": "无法打开 macOS 网络偏好设置。"]
         }
         var locked = false
         for attempt in 0..<5 {
@@ -323,56 +340,59 @@ private final class MihomoController {
             if attempt < 4 { Thread.sleep(forTimeInterval: 0.1) }
         }
         guard locked else {
-            return ["ok": false, "error": "无法锁定 macOS 网络配置，请稍后重试。"]
+            return ["ok": false, "unchanged": true, "error": "无法锁定 macOS 网络配置，请稍后重试。"]
         }
         defer { SCPreferencesUnlock(prefs) }
 
-        var targetId: String?
-        var targetName = "当前网络服务"
-        var targetProto: SCNetworkProtocol?
-        for family in ["IPv4", "IPv6"] {
-            let path = "State:/Network/Global/\(family)" as CFString
-            guard let global = SCDynamicStoreCopyValue(nil, path) as? [String: Any],
-                  let id = global["PrimaryService"] as? String,
-                  let service = SCNetworkServiceCopy(prefs, id as CFString),
-                  SCNetworkServiceGetEnabled(service),
-                  let proto = SCNetworkServiceCopyProtocol(service, kSCNetworkProtocolTypeProxies),
-                  SCNetworkProtocolGetEnabled(proto) else { continue }
-            targetId = id
-            targetName = (SCNetworkServiceGetName(service) as String?) ?? targetName
-            targetProto = proto
-            break
-        }
-        guard let serviceId = targetId, let proto = targetProto else {
-            return ["ok": false, "error": "找不到可管理的 macOS 主网络服务。"]
-        }
-
-        let original = (SCNetworkProtocolGetConfiguration(proto) as? [String: Any]) ?? [:]
-        var next = original
-        let manualFlags = ["HTTPEnable", "HTTPSEnable", "SOCKSEnable"]
-        let autoKeys = ["ProxyAutoConfigEnable", "ProxyAutoConfigURLString", "ProxyAutoDiscoveryEnable"]
-        let allBackupKeys = [
-            "HTTPEnable", "HTTPProxy", "HTTPPort", "HTTPUser",
-            "HTTPSEnable", "HTTPSProxy", "HTTPSPort", "HTTPSUser",
-            "SOCKSEnable", "SOCKSProxy", "SOCKSPort", "SOCKSUser",
-            "ExceptionsList", "ProxyAutoConfigEnable", "ProxyAutoConfigURLString", "ProxyAutoDiscoveryEnable"
-        ]
-
-        var backups: [String: [String: Any]] = [:]
-        if let raw = try? Data(contentsOf: URL(fileURLWithPath: proxyBackupPath)),
-           let parsed = try? JSONSerialization.jsonObject(with: raw) as? [String: [String: Any]] {
-            backups = parsed
-        }
-
-        if enabled, let host, let port {
-            if backups[serviceId] == nil {
-                var origSnap: [String: Any] = [:]
-                for key in allBackupKeys {
-                    if let val = original[key] { origSnap[key] = val }
-                }
-                backups[serviceId] = origSnap
+        if primary {
+            var activeID: String?
+            for family in ["IPv4", "IPv6"] {
+                let path = "State:/Network/Global/\(family)" as CFString
+                guard let global = SCDynamicStoreCopyValue(nil, path) as? [String: Any],
+                      let id = global["PrimaryService"] as? String,
+                      let service = SCNetworkServiceCopy(prefs, id as CFString),
+                      SCNetworkServiceGetEnabled(service),
+                      let proto = SCNetworkServiceCopyProtocol(service, kSCNetworkProtocolTypeProxies),
+                      SCNetworkProtocolGetEnabled(proto) else { continue }
+                activeID = id
+                break
             }
+            guard activeID == serviceId else { return ["ok": false, "unchanged": true, "error": "主网络已变化，未修改。"] }
+        }
+        guard let service = SCNetworkServiceCopy(prefs, serviceId as CFString),
+              let proto = SCNetworkServiceCopyProtocol(service, kSCNetworkProtocolTypeProxies) else {
+            return ["ok": false, "unchanged": true, "error": "原网络服务不可用。"]
+        }
+        let current = SCNetworkProtocolGetConfiguration(proto) as? [String: Any] ?? [:]
+        guard NSDictionary(dictionary: current).isEqual(to: expected), deadline > Date().timeIntervalSince1970 else {
+            return ["ok": false, "unchanged": true, "error": "代理配置已变化或确认已过期，未修改。"]
+        }
+
+        // The unprivileged caller can compare but cannot specify arbitrary settings to restore.
+        // Keep the root receipt separate from the app's cross-mode recovery journal and legacy v2 data.
+        let url = URL(fileURLWithPath: proxyReceiptPath)
+        var receipts: [String: [String: Any]] = [:]
+        if FileManager.default.fileExists(atPath: url.path) {
+            guard let bytes = try? Data(contentsOf: url),
+                  let parsed = try? PropertyListSerialization.propertyList(from: bytes, format: nil) as? [String: [String: Any]]
+            else { return ["ok": false, "unchanged": true, "error": "系统代理归属记录损坏，已停止。"] }
+            receipts = parsed
+        }
+        func saveReceipts() throws {
+            let bytes = try PropertyListSerialization.data(fromPropertyList: receipts, format: .binary, options: 0)
+            let temp = URL(fileURLWithPath: runtimeDir).appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: temp) }
+            try bytes.write(to: temp, options: .withoutOverwriting)
+            guard chmod(temp.path, 0o600) == 0, rename(temp.path, url.path) == 0 else {
+                throw CocoaError(.fileWriteUnknown)
+            }
+        }
+        var next = current
+        if enabled {
             for scheme in ["HTTP", "HTTPS", "SOCKS"] {
+                guard (current[scheme + "Enable"] as? NSNumber)?.boolValue != true else {
+                    return ["ok": false, "unchanged": true, "error": "已有手动代理，未覆盖。"]
+                }
                 next[scheme + "Enable"] = 1
                 next[scheme + "Proxy"] = host
                 next[scheme + "Port"] = port
@@ -380,42 +400,48 @@ private final class MihomoController {
             }
             next["ProxyAutoConfigEnable"] = 0
             next["ProxyAutoDiscoveryEnable"] = 0
-            var exceptions = (original["ExceptionsList"] as? [String]) ?? []
+            var exceptions = (current["ExceptionsList"] as? [String]) ?? []
             for item in ["localhost", "127.0.0.1", "::1", "*.local", "169.254/16", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"] where !exceptions.contains(item) {
                 exceptions.append(item)
             }
             next["ExceptionsList"] = exceptions
+            receipts[serviceId] = ["nonce": nonce, "original": current, "installed": next, "uid": policy.allowedUid]
+            do { try saveReceipts() }
+            catch { return ["ok": false, "unchanged": true, "error": "未能保存接管记录，未修改系统代理。"] }
         } else {
-            for flag in manualFlags {
-                next[flag] = 0
+            guard let record = receipts[serviceId], record["nonce"] as? String == nonce,
+                  record["uid"] as? UInt32 == policy.allowedUid,
+                  let installed = record["installed"] as? [String: Any],
+                  NSDictionary(dictionary: installed).isEqual(to: current),
+                  let original = record["original"] as? [String: Any] else {
+                return ["ok": false, "unchanged": true, "error": "系统服务无法确认代理归属，未修改。"]
             }
-            if let origSnap = backups.removeValue(forKey: serviceId) {
-                for key in autoKeys {
-                    if let val = origSnap[key] { next[key] = val }
-                }
-                if let origEx = origSnap["ExceptionsList"] {
-                    next["ExceptionsList"] = origEx
-                }
-            }
+            next = original
         }
 
-        guard SCNetworkProtocolSetConfiguration(proto, next as CFDictionary),
-              SCPreferencesCommitChanges(prefs),
-              SCPreferencesApplyChanges(prefs) else {
-            return ["ok": false, "error": "macOS 未能应用系统代理设置。"]
+        guard SCNetworkProtocolSetConfiguration(proto, next as CFDictionary), SCPreferencesCommitChanges(prefs) else {
+            return ["ok": false, "unchanged": true, "error": "macOS 未能保存系统代理设置。"]
         }
-
-        if backups.isEmpty {
-            unlink(proxyBackupPath)
-        } else if let encoded = try? JSONSerialization.data(withJSONObject: backups, options: [.sortedKeys, .withoutEscapingSlashes]) {
-            try? encoded.write(to: URL(fileURLWithPath: proxyBackupPath), options: .atomic)
-            chmod(proxyBackupPath, 0o600)
-            chown(proxyBackupPath, 0, 0)
+        guard SCPreferencesApplyChanges(prefs) else {
+            let rolledBack = SCNetworkProtocolSetConfiguration(proto, current as CFDictionary)
+                && SCPreferencesCommitChanges(prefs) && SCPreferencesApplyChanges(prefs)
+            return ["ok": false, "error": rolledBack ? "应用失败，已回滚。" : "应用或回滚未确认，请核对网络设置。"]
         }
-        return ["ok": true, "enabled": enabled, "service": targetName]
+        guard let readPrefs = SCPreferencesCreate(nil, "ProxyPanelService" as CFString, nil),
+              let readService = SCNetworkServiceCopy(readPrefs, serviceId as CFString),
+              let readProto = SCNetworkServiceCopyProtocol(readService, kSCNetworkProtocolTypeProxies),
+              NSDictionary(dictionary: SCNetworkProtocolGetConfiguration(readProto) as? [String: Any] ?? [:]).isEqual(to: next)
+        else { return ["ok": false, "error": "系统代理写入回读不符。"] }
+        if !enabled {
+            receipts[serviceId] = nil
+            do { try saveReceipts() }
+            catch { return ["ok": false, "error": "原配置已恢复，但服务记录仍待清理。"] }
+        }
+        return ["ok": true, "nonce": nonce]
     }
 
-    private func stopMihomoLocked() {
+    @discardableResult
+    private func stopMihomoLocked() -> Bool {
         outputPipe?.fileHandleForReading.readabilityHandler = nil
         outputPipe = nil
         if let proc = process {
@@ -427,12 +453,18 @@ private final class MihomoController {
                 }
                 if proc.isRunning {
                     kill(proc.processIdentifier, SIGKILL)
+                    let killDeadline = Date().addingTimeInterval(1)
+                    while proc.isRunning && Date() < killDeadline {
+                        Thread.sleep(forTimeInterval: 0.04)
+                    }
+                    guard !proc.isRunning else { return false }
                 }
             }
             process = nil
         }
         currentTunEnabled = false
         unlink(mihomoSocketPath)
+        return true
     }
 }
 

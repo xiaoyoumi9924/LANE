@@ -7,8 +7,14 @@
     <key>CFBundleDisplayName</key><string>代理分配</string>
     <key>CFBundleExecutable</key><string>ProxyPanel</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>3.1.1</string>
-    <key>CFBundleVersion</key><string>13</string>
+    <key>CFBundleShortVersionString</key><string>4.0.0</string>
+    <key>CFBundleVersion</key><string>14</string>
+    <key>LANEBuildChannel</key><string>development</string>
+    <!-- Pin the verified Developer ID Team ID here before preparing a release. -->
+    <key>LANEUpdateTeamID</key><string></string>
+    <!-- Local arm64 baseline, github.com/metacubex/mihomo (devel), vcs.modified=true. -->
+    <key>LANEMihomoRevision</key><string>ae374f615d9dad45b87284385aaf361283d7479d</string>
+    <key>LANEMihomoSourceSHA256</key><string>8620f0a7a3f3fe760d1c60914902eeb54c8ee57cc0a2b4ce320a342bbefb4fab</string>
     <key>LANEUpdateRepository</key><string>xiaoyoumi9924/LANE</string>
     <key>CFBundleDevelopmentRegion</key><string>zh_CN</string>
     <key>CFBundleIconFile</key><string>ProxyPanel.icns</string>

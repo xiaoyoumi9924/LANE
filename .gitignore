@@ -26,6 +26,11 @@ bin/mihomo
 .custom-rules.json
 .panel-settings.json
 .service-token
+.service-token-*
+.proxy-leases-v3.plist
+.proxy-leases.lock
+.proxy-????????-????-????-????-????????????
+.rollback-*
 *.db
 *.sqlite
 *.sqlite3
@@ -34,3 +39,7 @@ bin/mihomo
 # Tooling scratch
 .impeccable/
 .superpowers/
+
+# Frontend build
+frontend/node_modules/
+frontend/dist/

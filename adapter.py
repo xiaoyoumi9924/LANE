@@ -149,7 +149,7 @@ def process_identity(app, rule, spec):
     return None
 
 
-def bindings_for(groups, proxies, rules, mode, app_specs=None):
+def bindings_for(groups, proxies, rules, mode, app_specs=None, *, default_rules=()):
     specs = DEFAULT_APPS if app_specs is None else app_specs
     bindings = {}
     indexed_rules = [(index, rule) for index, rule in enumerate(rules, 1)
@@ -180,7 +180,9 @@ def bindings_for(groups, proxies, rules, mode, app_specs=None):
         elif item["system"]:
             references = [rule for rule in active_rules if rule.get("proxy") == group]
             matches = [rule for rule in active_rules if rule_kind(rule) == "match"]
-            if len(matches) != 1 or len(references) != 1 or references[0] is not matches[0]:
+            extra = [(rule_kind(rule), rule.get("payload")) for rule in references if rule_kind(rule) != "match"]
+            if (len(matches) != 1 or not references or references[-1] is not matches[0]
+                    or any(rule not in default_rules for rule in extra) or len(extra) != len(set(extra))):
                 item["reason"] = "需要唯一 MATCH 兜底规则指向此独立策略组"
         else:
             for rule in active_rules:
@@ -210,6 +212,16 @@ def bindings_for(groups, proxies, rules, mode, app_specs=None):
         item["valid"] = not item["reason"]
         if item["valid"]:
             order = positions.get(group, [])
+            # The embedded generator pairs each scoped SUB-RULE immediately
+            # with its exact process binding. Never infer this from a host alone.
+            for index in order:
+                if index < 2 or rule_kind(rules[index - 1]) != "processpath":
+                    continue
+                parent = rules[index - 2]
+                if (isinstance(parent, dict) and not _rule_disabled(parent)
+                        and rule_kind(parent) == "subrule"
+                        and parent.get("proxy") == "domains-" + listener_name(app)):
+                    item.setdefault("exceptionPaths", []).append(rules[index - 1]["payload"])
             item["ruleCount"] = len(order)
             item["firstRule"] = order[0] if order else None
             item["lastRule"] = order[-1] if order else None
@@ -269,6 +281,8 @@ class RealAdapter:
         if not isinstance(secret, str) or any(not 32 <= ord(c) <= 126 for c in secret):
             raise AdapterError("控制密钥含无效字符")
         self.app_specs = copy.deepcopy(DEFAULT_APPS if app_specs is None else app_specs)
+        self.default_rules = ()
+        self.domain_exceptions = {}
         if not isinstance(groups, dict) or any(not isinstance(groups.get(a, ""), str) for a in self.app_specs):
             raise AdapterError("专用组名称无效")
         self._secret = secret
@@ -276,9 +290,12 @@ class RealAdapter:
         self._local = local()
         self._conn_lock = RLock()
         self._provider_lock = RLock()
+        self._display_lock = RLock()
+        self._display_data = None
+        self._display_at = 0.0
         self._provider_checked = 0.0
         self._providers = {}
-        self._provider_subinfo = {}
+        self._provider_metadata = {}
         self._provider_error = None
         self._pool = deque()
         self._active_conns = set()
@@ -447,7 +464,8 @@ class RealAdapter:
         return {"proxies": proxies, "rules": rules,
                 "processMode": kernel["processMode"],
                 "kernel": kernel,
-                "bindings": bindings_for(self.groups, proxies, rules, mode, self.app_specs)}
+                "bindings": bindings_for(self.groups, proxies, rules, mode, self.app_specs,
+                                         default_rules=self.default_rules)}
 
     def probe(self):
         config = self._request("/configs")
@@ -479,19 +497,23 @@ class RealAdapter:
             raise AdapterError("控制接口缺少策略组信息")
         # Provider-backed nodes do not have to be present in Mihomo's /proxies map.
         try:
-            providers = self._provider_catalog()
+            with self._provider_lock:
+                providers = self._provider_catalog()
+                stale = bool(self._provider_error)
         except AdapterError:
             return proxies
         memberships = {}
         for name, (_, _, nodes) in providers.items():
             for node, info in nodes.items():
-                if node not in proxies:
+                if not isinstance(proxies.get(node, {}).get("all"), list):
                     memberships.setdefault(node, {})[name] = info
         for node, sources in memberships.items():
-            if len(sources) == 1:
+            if len(sources) == 1 and not stale:
                 name, info = next(iter(sources.items()))
-                proxies[node] = {**info, "provider-name": name}
+                proxies[node] = {**info, **proxies.get(node, {}), "provider-name": name}
             else:
+                # provider-sources are candidates only. Even one cached name
+                # cannot prove membership after a failed catalog refresh.
                 proxies[node] = {"provider-sources": sorted(sources)}
         return proxies
 
@@ -507,9 +529,12 @@ class RealAdapter:
         finally:
             self._local.batch_routing = previous
 
-    def snapshot(self):
+    def snapshot(self, *, display=False):
         state = self._routing_state()
-        data = self._connection_data()
+        data = self.display_connections() if display else self._connection_data()
+        if not display:
+            self.remember_frame(data)
+        state["sampleTime"] = data["sampleTime"]
         state["connections"] = data["connections"]
         state["trafficTotals"] = dict(download=data.get("downloadTotal"), upload=data.get("uploadTotal"))
         return state
@@ -520,10 +545,31 @@ class RealAdapter:
         if "connections" not in data or (connections is not None and not isinstance(connections, list)):
             raise AdapterError("控制接口缺少连接快照")
         data["connections"] = connections or []
+        data["sampleTime"] = round(time.time() * 1000)
         return data
 
+    def display_connections(self):
+        # Display-only single flight per adapter. Mutations and their checks
+        # always use snapshot() without display=True and therefore read afresh.
+        with self._display_lock:
+            if self._display_data is None or time.monotonic() - self._display_at >= 1.25:
+                self._display_data = self._connection_data()
+                self._display_at = time.monotonic()
+            return self._display_data
+
+    def clear_display(self):
+        with self._display_lock:
+            self._display_data = None
+
+    def remember_frame(self, data):
+        with self._display_lock:
+            if self._display_data is data or (self._display_data and self._display_data["sampleTime"] > data["sampleTime"]):
+                return
+            self._display_data = data
+            self._display_at = time.monotonic()
+
     def traffic_snapshot(self):
-        data = self._connection_data()
+        data = self.display_connections()
         return dict(active=len(data["connections"]), download=data.get("downloadTotal"),
                     upload=data.get("uploadTotal"))
 
@@ -531,6 +577,7 @@ class RealAdapter:
         if str(self._request("/configs").get("mode", "")).lower() != expected:
             raise AdapterError("代理模式已变化，请重新读取并确认。")
         self._request("/configs", {"mode": mode}, method="PATCH")
+        self.clear_display()
 
     def set_tun_enabled(self, enabled, expected):
         if _kernel_info(self._request("/configs"), self.transport)["tunEnable"] is not expected:
@@ -555,7 +602,10 @@ class RealAdapter:
         group = self.get_proxy("GLOBAL")
         if group.get("type") != "Selector" or group.get("now") != expected or node not in (group.get("all") or []):
             raise AdapterError("全局出口或候选节点已变化，请重新选择。")
+        if self.get_proxies().get(node, {}).get("provider-sources"):
+            raise AdapterError("该节点同名或订阅来源待确认，无法唯一指定出口。")
         self._request("/proxies/GLOBAL", {"name": node})
+        self.clear_display()
 
     def select(self, app, node):
         routing = getattr(self._local, "batch_routing", None)
@@ -564,6 +614,7 @@ class RealAdapter:
         group = selection_group(routing, app, node)
         path = "/proxies/" + quote(group, safe="")
         self._request(path, {"name": node})
+        self.clear_display()
         if self._request(path).get("now") != node:
             raise AdapterError("切换后复读未确认，请刷新状态")
 
@@ -572,6 +623,7 @@ class RealAdapter:
                 or not conn_id.isprintable() or "/" in conn_id or any(c.isspace() for c in conn_id)):
             raise AdapterError("连接标识无效")
         self._request("/connections/" + quote(conn_id, safe=""), method="DELETE")
+        self.clear_display()
 
     def refresh_proxy_provider(self, name):
         providers = self._provider_catalog(force=True)
@@ -588,6 +640,7 @@ class RealAdapter:
         if not isinstance(providers, dict):
             raise AdapterError("内核未返回订阅来源。")
         result = {}
+        metadata = {}
         for name, item in providers.items():
             if not isinstance(item, dict):
                 continue
@@ -609,12 +662,14 @@ class RealAdapter:
                 clean_sub = {
                     k.lower(): int(sub_info[k])
                     for k in ("Upload", "Download", "Total", "Expire", "upload", "download", "total", "expire")
-                    if k in sub_info and isinstance(sub_info[k], (int, float)) and sub_info[k] >= 0
+                    if k in sub_info and type(sub_info[k]) in (int, float) and 0 <= sub_info[k] < float("inf")
                 }
-                if not clean_sub:
-                    clean_sub = None
-            self._provider_subinfo[name] = clean_sub
+                clean_sub = ({key: clean_sub.get(key) for key in ("upload", "download", "total", "expire")}
+                             if clean_sub else None)
+            metadata[name] = {"subscriptionInfo": clean_sub,
+                              "nodeCount": len(nodes) if isinstance(proxies, list) else None}
             result[name] = (vehicle == "http", updated if isinstance(updated, str) else None, nodes)
+        self._provider_metadata = metadata
         return result
 
     def _provider_catalog(self, force=False):
@@ -635,15 +690,21 @@ class RealAdapter:
             return self._providers
 
     def proxy_providers(self):
-        return [{
-            "name": name, "remote": remote, "count": len(nodes), "nodes": list(nodes),
-            "updatedAt": updated, "subscriptionInfo": self._provider_subinfo.get(name),
-        } for name, (remote, updated, nodes) in self._provider_catalog(force=True).items()]
+        with self._provider_lock:
+            return [{
+                "name": name, "remote": remote, "count": len(nodes), "nodes": list(nodes),
+                "updatedAt": updated, **self._provider_metadata[name],
+            } for name, (remote, updated, nodes) in self._provider_catalog(force=True).items()]
 
     def test_delay(self, proxy_name, timeout_ms=5000):
         if (not isinstance(proxy_name, str) or not 1 <= len(proxy_name) <= 250
                 or proxy_name.upper() in RESERVED or not proxy_name.isprintable()):
             raise AdapterError("代理资源名称无效")
+        with self._provider_lock:
+            if self._provider_error and any(proxy_name in nodes for _, _, nodes in self._providers.values()):
+                raise AdapterError("订阅来源待确认，请先刷新再测速。")
+            if sum(proxy_name in nodes for _, _, nodes in self._providers.values()) > 1:
+                raise AdapterError("多个订阅含同名节点，无法按名称测速。")
         if type(timeout_ms) is not int or not 500 <= timeout_ms <= 15000:
             timeout_ms = 5000
         query = f"?url=https%3A%2F%2Fwww.gstatic.com%2Fgenerate_204&timeout={timeout_ms}"
@@ -815,8 +876,11 @@ class RealAdapter:
                     if fin:
                         try:
                             msg = json.loads(fragments.decode("utf-8"))
+                            if isinstance(msg, dict) and "connections" in msg and msg["connections"] is None:
+                                msg["connections"] = []
                             if isinstance(msg, dict) and isinstance(msg.get("connections"), list):
-                                on_connections(msg["connections"])
+                                msg["sampleTime"] = round(time.time() * 1000)
+                                on_connections(msg)
                         except (ValueError, UnicodeDecodeError):
                             pass
                         fragments.clear()

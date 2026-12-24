@@ -1,11 +1,12 @@
 import AppKit
 import Darwin
 import WebKit
+import UniformTypeIdentifiers
 
 private let appName = "代理分配"
 private let clashVergeIdentifier = "io.github.clash-verge-rev.clash-verge-rev"
 
-final class DesktopApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKDownloadDelegate, WKScriptMessageHandler, WKScriptMessageHandlerWithReply {
+final class DesktopApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, WKScriptMessageHandler, WKScriptMessageHandlerWithReply {
     private let defaults = UserDefaults.standard
     private let themeKey = "ProxyPanelAppearance"
     private let pinKey = "ProxyPanelWindowPinned"
@@ -36,9 +37,20 @@ final class DesktopApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
     private var ready = false
     private var stopping = false
     private var smokeDirectory: URL?
+    private let isolated = CommandLine.arguments.contains("--smoke-directory") || CommandLine.arguments.contains("--demo")
+    private var checkedRecovery = false
+    private var checkedOfflineRecords = false
+    private var restoringForExit = false
+    private var updateHandoff = false
+    private var updateApproved = false
+    private var showingRecovery = false
+
+    private var realSession: Bool {
+        ProxyLease.permitsChange(mock: lastSummary["mock"] as? Bool, isolated: isolated)
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        if !CommandLine.arguments.contains("--smoke-directory") {
+        if !isolated {
             isPinned = defaults.bool(forKey: pinKey)
             applyTheme(defaults.string(forKey: themeKey) ?? "auto")
         }
@@ -62,6 +74,71 @@ final class DesktopApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         if !flag { showMainWindow() }
         return true
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if updateApproved { return .terminateNow }
+        guard !restoringForExit, !updateHandoff else { return .terminateCancel }
+        guard realSession, let directory = dataDirectoryURL else { return .terminateNow }
+        restoringForExit = true
+        systemProxy.restore(directory) { [self] error in
+            var proceed = true
+            if let error {
+                let alert = NSAlert()
+                alert.alertStyle = .warning
+                alert.messageText = "系统代理尚未完全恢复"
+                alert.informativeText = error + "\n继续退出会停止内核，部分应用可能无法联网。"
+                alert.addButton(withTitle: "取消退出")
+                alert.addButton(withTitle: "仍然退出")
+                proceed = alert.runModal() == .alertSecondButtonReturn
+            }
+            if !proceed { restoringForExit = false; refreshPanel() }
+            sender.reply(toApplicationShouldTerminate: proceed)
+        }
+        return .terminateLater
+    }
+
+    // Called on the main queue before the updater launches its replacement script.
+    private func prepareUpdate(_ finish: @escaping (String?) -> Void) {
+        guard !restoringForExit, !updateHandoff, !stopping else { finish("应用正在退出。"); return }
+        updateHandoff = true
+        guard realSession, let directory = dataDirectoryURL else { finish(nil); return }
+        systemProxy.restore(directory) { [self] error in
+            if let error {
+                updateHandoff = false
+                refreshPanel()
+                finish("系统代理未恢复，已取消更新。\n" + error)
+            } else { finish(nil) }
+        }
+    }
+
+    @objc private func checkNetworkRecovery() { inspectNetwork(onlyPending: false) }
+
+    private func inspectNetwork(onlyPending: Bool) {
+        guard smokeDirectory == nil, let directory = dataDirectoryURL, !showingRecovery else { return }
+        let live = realSession
+        showingRecovery = true
+        systemProxy.inspect(directory, live: live) { [self] text, recoverable, pending in
+            defer { showingRecovery = false }
+            guard !restoringForExit, !updateHandoff, !stopping, live == realSession, !onlyPending || pending else { return }
+            let stale = lastSummary["stale"] as? Bool == true
+            let kernel = lastSummary["embedded"] as? Bool == true ? "内置内核" : "其他接入"
+            let tun = lastSummary["tunEnabled"] as? Bool == true ? "开启" : "关闭"
+            let alert = NSAlert()
+            alert.messageText = onlyPending ? "发现上次运行的代理记录" : "网络恢复检查"
+            alert.informativeText = text + "\n" + (stale ? "内核状态已过期，请刷新核对。" : "最近观测：\(kernel) · TUN \(tun)")
+            alert.addButton(withTitle: "关闭")
+            if !recoverable.isEmpty { alert.addButton(withTitle: "恢复已确认的配置") }
+            guard alert.runModal() == .alertSecondButtonReturn, realSession,
+                  !restoringForExit, !updateHandoff else { return }
+            systemProxy.restore(directory, inspected: recoverable) { [self] error in
+                refreshPanel()
+                guard !restoringForExit, !updateHandoff else { return }
+                let result = NSAlert()
+                result.messageText = error ?? "已核对并恢复代理配置"
+                result.runModal()
+            }
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) { stopBackend(waitForExit: true) }
@@ -130,10 +207,15 @@ final class DesktopApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
         let consistent = (lastSummary["consistent"] as? Int) ?? 0
         let total = (lastSummary["total"] as? Int) ?? 0
         let modeText: String
-        if stale {
+        let runtime = lastSummary["runtimeState"] as? String
+        if runtime == "stopped" {
+            modeText = "内核已停止"
+        } else if runtime == "failed" {
+            modeText = "内核启动失败"
+        } else if stale {
             modeText = "控制接口读取失败"
         } else if mock {
-            modeText = "未运行"
+            modeText = lastSummary.isEmpty ? "正在读取" : "模拟演示"
         } else if direct {
             modeText = "本机转发"
         } else if embedded {
@@ -150,7 +232,14 @@ final class DesktopApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
             netItem.isEnabled = false
             menu.addItem(netItem)
         }
-        if total > 0 {
+        if let millis = lastSummary["sampledAt"] as? Double, !stale {
+            let time = Date(timeIntervalSince1970: millis / 1000)
+            let timestamp = NSMenuItem(title: "上次快照 " + DateFormatter.localizedString(
+                from: time, dateStyle: .short, timeStyle: .medium), action: nil, keyEquivalent: "")
+            timestamp.isEnabled = false
+            menu.addItem(timestamp)
+        }
+        if total > 0 && !stale {
             let summaryItem = NSMenuItem(title: "已验证一致：\(consistent) / \(total) 项", action: nil, keyEquivalent: "")
             summaryItem.isEnabled = false
             menu.addItem(summaryItem)
@@ -172,7 +261,7 @@ final class DesktopApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
                 menu.addItem(copyCmd)
             }
         }
-        if let apps = lastSummary["apps"] as? [[String: Any]], !apps.isEmpty {
+        if !stale, let apps = lastSummary["apps"] as? [[String: Any]], !apps.isEmpty {
             menu.addItem(NSMenuItem.separator())
             for row in apps {
                 let label = (row["label"] as? String) ?? "App"
@@ -189,6 +278,9 @@ final class DesktopApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
         pinEntry.state = isPinned ? .on : .off
         menu.addItem(pinEntry)
         menu.addItem(withTitle: "刷新观测", action: #selector(refreshPanel), keyEquivalent: "")
+        if realSession {
+            menu.addItem(withTitle: "网络恢复检查…", action: #selector(checkNetworkRecovery), keyEquivalent: "")
+        }
         if let scenes = lastSummary["scenes"] as? [String], !scenes.isEmpty {
             let scenesItem = NSMenuItem(title: "快速打开情景", action: nil, keyEquivalent: "")
             let sub = NSMenu()
@@ -201,9 +293,11 @@ final class DesktopApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
             menu.addItem(scenesItem)
         }
         menu.addItem(NSMenuItem.separator())
-        let loginItem = NSMenuItem(title: "开机自启（登录时启动）", action: #selector(toggleLaunchAtLogin), keyEquivalent: "")
-        loginItem.state = isLaunchAtLoginEnabled() ? .on : .off
-        menu.addItem(loginItem)
+        if !isolated {
+            let loginItem = NSMenuItem(title: "开机自启（登录时启动）", action: #selector(toggleLaunchAtLogin), keyEquivalent: "")
+            loginItem.state = isLaunchAtLoginEnabled() ? .on : .off
+            menu.addItem(loginItem)
+        }
         menu.addItem(withTitle: "退出代理分配", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         item.menu = menu
     }
@@ -222,7 +316,7 @@ final class DesktopApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
         isPinned = enabled
         window.level = isPinned ? .floating : .normal
         pinMenuItem?.state = isPinned ? .on : .off
-        defaults.set(enabled, forKey: pinKey)
+        if !isolated { defaults.set(enabled, forKey: pinKey) }
         rebuildStatusMenu()
         sendPreferences()
     }
@@ -247,11 +341,11 @@ final class DesktopApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
     }
 
     private func isLaunchAtLoginEnabled() -> Bool {
-        FileManager.default.fileExists(atPath: launchAgentURL.path)
+        !isolated && FileManager.default.fileExists(atPath: launchAgentURL.path)
     }
 
     private func setLaunchAtLogin(_ enabled: Bool) {
-        guard smokeDirectory == nil else { return }
+        guard !isolated else { return }
         let fm = FileManager.default
         if enabled {
             let appBundle = Bundle.main.bundleURL
@@ -369,6 +463,10 @@ final class DesktopApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
             replyHandler(nil, "无法验证本机系统操作请求。")
             return
         }
+        guard !isolated else {
+            replyHandler(nil, "演示期间不执行系统操作。")
+            return
+        }
         if message.name == "updater" {
             let action = body["action"] as? String ?? ""
             if action == "install" && !window.isKeyWindow {
@@ -382,16 +480,24 @@ final class DesktopApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
                         "window.__panelDesktop?.updaterProgress(payload)",
                         arguments: ["payload": payload], in: nil, in: .page)
                 },
-                onBeforeRestart: {
+                prepareRestart: { [self] finish in prepareUpdate(finish) },
+                onBeforeRestart: { [self] in
+                    updateApproved = true
                     NSApp.terminate(nil)
                 },
-                reply: { replyHandler($0, nil) }
+                reply: { [self] response in
+                    if action == "install", response["error"] != nil { updateHandoff = false }
+                    replyHandler(response, nil)
+                }
             )
             return
         }
         if message.name == "service" {
             let action = body["action"] as? String ?? ""
-            if (action == "install" || action == "uninstall") && !window.isKeyWindow {
+            // Service maintenance temporarily stops the kernel.
+            // Keep it separate from the system proxy write gate below.
+            if (action == "install" || action == "uninstall") &&
+                (!window.isKeyWindow || smokeDirectory != nil || restoringForExit || updateHandoff) {
                 replyHandler(nil, "请回到代理分配窗口重新确认。")
                 return
             }
@@ -399,8 +505,9 @@ final class DesktopApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
             return
         }
         let proxyAction = body["action"] as? String ?? ""
-        if (proxyAction == "apply" || proxyAction == "set"), !window.isKeyWindow {
-            replyHandler(nil, "请回到代理分配窗口重新确认。")
+        guard realSession, !restoringForExit, !updateHandoff,
+              proxyAction == "status" || (proxyAction == "set" && window.isKeyWindow) else {
+            replyHandler(nil, "请在实际接入模式下回到代理分配窗口重新确认。")
             return
         }
         systemProxy.request(body, dataDirectory: dataDirectoryURL) { replyHandler($0, nil) }
@@ -418,7 +525,7 @@ final class DesktopApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
             setLaunchAtLogin(enabled)
         } else if kind == "setTheme", let value = body["value"] as? String, ["auto", "light", "dark"].contains(value) {
             applyTheme(value)
-            defaults.set(theme, forKey: themeKey)
+            if !isolated { defaults.set(theme, forKey: themeKey) }
             sendPreferences()
         } else if kind == "pasteProxySubscription" {
             if !window.isKeyWindow { showMainWindow() }
@@ -447,6 +554,13 @@ final class DesktopApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
                 lastSummarySignature = signature
                 lastSummary = body
                 rebuildStatusMenu()
+                if realSession && !checkedRecovery {
+                    checkedRecovery = true
+                    inspectNetwork(onlyPending: true)
+                } else if !realSession && !checkedOfflineRecords && !checkedRecovery && !isolated {
+                    checkedOfflineRecords = true
+                    inspectNetwork(onlyPending: true)
+                }
             }
         }
     }
@@ -477,13 +591,23 @@ final class DesktopApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
     private func pythonVersionStatus(_ path: String) -> Int32 {
         let probe = Process()
         probe.executableURL = URL(fileURLWithPath: path)
-        probe.arguments = ["-I", "-B", "-c", "import sys; raise SystemExit(0 if sys.version_info >= (3, 9) else 39)"]
+        probe.arguments = ["-I", "-S", "-B", "-c", """
+            import sys
+            if sys.version_info < (3, 9):
+                sys.exit(39)
+            import ssl, zlib, http.server, ctypes, hashlib, socket, plistlib
+            """]
         probe.standardInput = FileHandle.nullDevice
         probe.standardOutput = FileHandle.nullDevice
         probe.standardError = FileHandle.nullDevice
+        let finished = DispatchSemaphore(value: 0)
+        probe.terminationHandler = { _ in finished.signal() }
         do {
             try probe.run()
-            probe.waitUntilExit()
+            if finished.wait(timeout: .now() + 3) == .timedOut {
+                if probe.isRunning { probe.terminate() }
+                return -1
+            }
             return probe.terminationStatus
         } catch {
             return -1
@@ -520,18 +644,26 @@ final class DesktopApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
             "/Library/Developer/CommandLineTools/usr/bin/python3",
         ]
         let existing = candidates.filter { FileManager.default.isExecutableFile(atPath: $0) }
-        guard !existing.isEmpty else {
-            showStatus("需要 Python 3.9 或更新版本。请准备 python.org 或 Homebrew 安装的 Python，再重新打开代理分配。")
-            return
-        }
-        guard let python = existing.first(where: { pythonVersionStatus($0) == 0 }) else {
-            showStatus("当前 Python 版本过低。请使用 Python 3.9 或更新版本。")
+        var failures = [String]()
+        guard let python = existing.first(where: { path in
+            let status = pythonVersionStatus(path)
+            if status == 0 { return true }
+            failures.append(path + (status == 39 ? " 版本过低" : " 无法运行或标准库不完整"))
+            return false
+        }) else {
+            let reason = failures.isEmpty ? "未找到 Python 3。" : failures.joined(separator: "\n")
+            showStatus(reason + "\n请从 python.org/downloads/macos/ 安装 Python 3.9 或更新版本，或在终端运行 brew install python。安装后重新打开代理分配。")
             return
         }
         let dataDirectory: URL
+        let demo = CommandLine.arguments.contains("--demo")
         do {
             let args = CommandLine.arguments
-            if let flag = args.firstIndex(of: "--smoke-directory"), args.indices.contains(flag + 1) {
+            if let flag = args.firstIndex(of: "--smoke-directory") {
+                guard args.indices.contains(flag + 1) else {
+                    showStatus("请指定隔离验收目录。")
+                    return
+                }
                 let location = URL(fileURLWithPath: args[flag + 1], isDirectory: true).resolvingSymlinksInPath()
                 let temp = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true).resolvingSymlinksInPath()
                 let pathPrefix = temp.path.hasSuffix("/") ? temp.path : temp.path + "/"
@@ -541,14 +673,19 @@ final class DesktopApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
                 }
                 smokeDirectory = location
                 dataDirectory = location.appendingPathComponent("state", isDirectory: true)
+            } else if demo {
+                // The backend creates its own private, disposable data directory.
+                dataDirectory = FileManager.default.temporaryDirectory
             } else {
                 dataDirectory = try FileManager.default.url(for: .applicationSupportDirectory,
                     in: .userDomainMask, appropriateFor: nil, create: true)
                     .appendingPathComponent("ProxyPanel", isDirectory: true)
             }
-            try FileManager.default.createDirectory(at: dataDirectory, withIntermediateDirectories: true,
-                                                    attributes: [.posixPermissions: 0o700])
-            dataDirectoryURL = dataDirectory
+            if !demo || smokeDirectory != nil {
+                try FileManager.default.createDirectory(at: dataDirectory, withIntermediateDirectories: true,
+                                                        attributes: [.posixPermissions: 0o700])
+                dataDirectoryURL = dataDirectory
+            }
         } catch {
             showStatus("无法创建应用数据目录。请确认当前用户可以写入该目录，再重新打开。")
             return
@@ -559,7 +696,7 @@ final class DesktopApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
         let stderr = Pipe()
         child.executableURL = URL(fileURLWithPath: python)
         child.currentDirectoryURL = dataDirectory
-        var pyArgs = ["-I", "-B", "-u", "-c", """
+        var pyArgs = ["-I", "-S", "-B", "-u", "-c", """
             import runpy, sys
             if sys.version_info < (3, 9):
                 sys.exit(39)
@@ -567,7 +704,7 @@ final class DesktopApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
             sys.path.insert(0, script.rsplit('/', 1)[0])
             runpy.run_path(script, run_name='__main__')
             """, resources.appendingPathComponent("server.py").path, "--port", "0", "--desktop-data", dataDirectory.path]
-        if smokeDirectory != nil {
+        if smokeDirectory != nil || demo {
             pyArgs.append("--demo")
         }
         child.arguments = pyArgs
@@ -667,6 +804,7 @@ final class DesktopApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
         configuration.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "updater")
         let view = WKWebView(frame: .zero, configuration: configuration)
         view.navigationDelegate = self
+        view.uiDelegate = self
         window.contentView = view
         webView = view
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
@@ -675,10 +813,11 @@ final class DesktopApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
     }
 
     private func fail(_ message: String) {
-        stopBackend()
+        // Losing a WebView must not tear down a port which macOS still uses.
+        if !realSession { stopBackend() }
         webView?.stopLoading()
         webView = nil
-        lastSummary = [:]
+        if realSession { lastSummary["stale"] = true } else { lastSummary = [:] }
         lastSummarySignature = ""
         rebuildStatusMenu()
         showStatus(message)
@@ -696,13 +835,30 @@ final class DesktopApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
         if let child = child, child.isRunning { child.terminate() }
         try? input?.close()
         if waitForExit, let child = child, child.isRunning {
-            let deadline = Date().addingTimeInterval(1.0)
+            let deadline = Date().addingTimeInterval(8.0)
             while child.isRunning && Date() < deadline {
                 Thread.sleep(forTimeInterval: 0.02)
             }
             if child.isRunning {
                 kill(child.processIdentifier, SIGKILL)
             }
+        }
+    }
+
+    // WKWebView cancels file input on macOS unless the host supplies a picker.
+    func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void) {
+        guard webView === self.webView, frame.isMainFrame, let base = panelURL,
+              frame.request.url == base, !stopping else {
+            completionHandler(nil)
+            return
+        }
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.json]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        panel.beginSheetModal(for: window) { result in
+            completionHandler(result == .OK ? panel.urls : nil)
         }
     }
 
@@ -776,11 +932,14 @@ final class DesktopApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
         guard let view = webView, let directory = smokeDirectory, let backend = backend else { return }
         let check = """
         ({ mode: document.querySelector('#environment')?.textContent,
-           rows: document.querySelectorAll('#rows .route-item').length })
+           rows: document.querySelectorAll('.hub .quick-row').length,
+           cards: [...document.querySelectorAll('.hub .home-card h3')].map(el => el.textContent) })
         """
         view.evaluateJavaScript(check) { result, _ in
             guard let info = result as? [String: Any], let mode = info["mode"] as? String,
-                  (mode.contains("模拟") || mode.contains("未运行")), info["rows"] as? Int == 2, self.window.isVisible else {
+                  mode.contains("模拟"), info["rows"] as? Int == 2, self.window.isVisible,
+                  let cards = info["cards"] as? [String], cards.count == 4,
+                  cards[2] == "应用分流", cards[3] == "网络与代理" else {
                 if attempt < 16 {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { self.checkSmokePage(attempt: attempt + 1) }
                 }
@@ -788,7 +947,13 @@ final class DesktopApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
             }
             Task { @MainActor in
                 let groups = try? await view.callAsyncJavaScript(
-                    "return (await api('rule-plan', {nodes:['A','B']})).proxyGroups",
+                    """
+                    const response = await fetch('/api/rule-plan', {
+                        method: 'POST', headers: {'Content-Type':'application/json','X-Panel-Request':'1'},
+                        body: JSON.stringify({nodes:['A','B']})
+                    });
+                    return response.ok ? (await response.json()).proxyGroups : null;
+                    """,
                     arguments: [:], in: nil, contentWorld: .page
                 )
                 guard let text = groups as? String, !text.isEmpty else { return }
